@@ -12,6 +12,7 @@ source $ZSH/oh-my-zsh.sh
 # non-login interactive zsh, so ensure the same PATH/Ruby here too.
 [ -x /opt/homebrew/bin/brew ] && eval "$(/opt/homebrew/bin/brew shellenv)"
 command -v rbenv &>/dev/null && eval "$(rbenv init - --no-rehash zsh)"
+export PATH="/opt/homebrew/bin:$PATH"
 
 # nvm
 export NVM_DIR="$HOME/.nvm"

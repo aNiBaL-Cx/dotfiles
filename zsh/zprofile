@@ -7,6 +7,8 @@
 
 # rbenv
 command -v rbenv &>/dev/null && eval "$(rbenv init - --no-rehash zsh)"
+# Homebrew binaries win over rbenv shims (native terminal-notifier, not the gem)
+export PATH="/opt/homebrew/bin:$PATH"
 
 
 # Added by Antigravity CLI installer
