@@ -30,6 +30,12 @@ for f in "$repo"/herdr/herdr-plus/worktrees/*.toml; do
   ln -sfn "$f" "$hp/$(basename "$f")"
   echo "linked $hp/$(basename "$f")"
 done
+qa="$HOME/.config/herdr/plugins/config/cloudmanic.herdr-plus/quick-actions"
+mkdir -p "$qa"
+for f in "$repo"/herdr/herdr-plus/quick-actions/*.toml; do
+  ln -sfn "$f" "$qa/$(basename "$f")"
+  echo "linked $qa/$(basename "$f")"
+done
 
 # Starts the tmux server at login with no GUI, so @continuum-restore brings the
 # last session back after a reboot (replaces @continuum-boot — see tmux.conf).
