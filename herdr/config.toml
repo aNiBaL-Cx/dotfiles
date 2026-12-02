@@ -42,3 +42,11 @@ key = "prefix+d"
 type = "plugin_action"
 command = "persiyanov.reviewr.toggle"
 description = "toggle reviewr"
+
+# Ticket title under each workspace name, reported by /tabs-sync as $title.
+[ui.sidebar.spaces]
+rows = [
+  ["state_icon", "workspace"],
+  ["$title"],
+  ["branch", "git_status"],
+]
