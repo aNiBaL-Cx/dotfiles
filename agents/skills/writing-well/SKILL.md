@@ -9,7 +9,7 @@ Good text says what the author means, to a named reader, in the fewest clear wor
 
 ## 1. Fix the reader and the mode first
 
-Name the reader in one line before writing. Then pick the mode:
+Name the reader in one line before writing. The destination sets the length: a comment, chat message or review reply is a few sentences, and the reader already has the thread. Use a dedicated skill for short work messages when one exists (e.g. `work-comms`). Then pick the mode:
 
 | Mode | Reader goal | Shape |
 |------|-------------|-------|
@@ -30,7 +30,7 @@ Name the reader in one line before writing. Then pick the mode:
 Fallback shape, only when the project defines none:
 
 - **Issue:** concise noun-phrase title. A short lead paragraph in plain language: what happens, why, what to do, readable without opening a file. Then `### Technical details` as bullets with the evidence (file, line, endpoint, behaviour, decision + rejected alternative), cited from the base branch. Then `### Acceptance criteria` grouped by `**Scenario: <name>**` with `- Actual:` (verified current behaviour) and `- Expected:`. One issue = one deliverable = one PR.
-- **PR:** two or three short paragraphs in product language (one for a small fix): what changes, why, what is out of scope. Then `Key decisions:` with two to four bullets, each a choice a reviewer would question plus the alternative it beat. A screenshot when there is UI. No file lists, changelogs or story of how it was found: the diff and the issue hold those. It must stand alone: reviewers have no access to your notes.
+- **PR:** one paragraph for a small fix, at most three for a feature, 120 words before the decisions, in product language: what changes, why, what is out of scope. Then `Key decisions:` with zero to three bullets, each a choice a reviewer would question plus the alternative it beat; a fix often has none. A screenshot when there is UI. No file lists, changelogs or story of how it was found: the diff and the issue hold those. It must stand alone: reviewers have no access to your notes.
 
 Both: plain words, no LLM-speak ("crucial", "robust", "leverages", "ensures"), no em dashes, no wikilinks, paths only in the technical bullets.
 
