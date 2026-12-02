@@ -36,3 +36,9 @@ description = "open plugin manager"
 
 [experimental]
 kitty_graphics = true
+
+[[keys.command]]
+key = "prefix+d"
+type = "plugin_action"
+command = "persiyanov.reviewr.toggle"
+description = "toggle reviewr"
