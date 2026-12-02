@@ -37,6 +37,17 @@ for f in "$repo"/herdr/herdr-plus/quick-actions/*.toml; do
   echo "linked $qa/$(basename "$f")"
 done
 
+# herdr-app: own mods and layouts only. The rest of ~/.config/herdr-app is shipped
+# files Herdr replaces on every start, plus runtime state. Herdr copies the .d.ts
+# type files into a cloned mod; they stay out of git.
+for kind in mods layouts; do
+  mkdir -p "$HOME/.config/herdr-app/$kind"
+  for f in "$repo"/herdr-app/$kind/*; do
+    ln -sfn "$f" "$HOME/.config/herdr-app/$kind/$(basename "$f")"
+    echo "linked ~/.config/herdr-app/$kind/$(basename "$f")"
+  done
+done
+
 # Starts the tmux server at login with no GUI, so @continuum-restore brings the
 # last session back after a reboot (replaces @continuum-boot — see tmux.conf).
 #
