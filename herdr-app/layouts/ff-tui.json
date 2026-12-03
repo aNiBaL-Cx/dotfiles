@@ -82,7 +82,7 @@
             "mod": "tabs"
           },
           "size": {
-            "px": 30
+            "px": 38
           },
           "window_drag": true
         },
@@ -114,7 +114,7 @@
                     "color": "accent"
                   },
                   "radius": 0,
-                  "gap": 0,
+                  "gap": 4,
                   "lone": true
                 }
               }
@@ -153,8 +153,8 @@
               "hidden": true
             }
           ],
-          "padding": 0,
-          "gap": 0
+          "padding": 4,
+          "gap": 4
         },
         {
           "id": "status",
