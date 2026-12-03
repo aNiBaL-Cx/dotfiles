@@ -48,6 +48,9 @@ for kind in mods layouts; do
     echo "linked ~/.config/herdr-app/$kind/$(basename "$f")"
   done
 done
+# keys.json counts as the person's once edited; Herdr then leaves it alone.
+ln -sfn "$repo/herdr-app/keys.json" "$HOME/.config/herdr-app/keys.json"
+echo "linked ~/.config/herdr-app/keys.json"
 
 # Starts the tmux server at login with no GUI, so @continuum-restore brings the
 # last session back after a reboot (replaces @continuum-boot — see tmux.conf).
