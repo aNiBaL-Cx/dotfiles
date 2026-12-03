@@ -43,6 +43,7 @@ done
 for kind in mods layouts; do
   mkdir -p "$HOME/.config/herdr-app/$kind"
   for f in "$repo"/herdr-app/$kind/*; do
+    [ -e "$f" ] || continue
     ln -sfn "$f" "$HOME/.config/herdr-app/$kind/$(basename "$f")"
     echo "linked ~/.config/herdr-app/$kind/$(basename "$f")"
   done
