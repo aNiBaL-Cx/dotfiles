@@ -43,6 +43,12 @@ type = "plugin_action"
 command = "persiyanov.reviewr.toggle"
 description = "toggle reviewr"
 
+[[keys.command]]
+key = "prefix+down"
+type = "plugin_action"
+command = "cloudmanic.herdr-plus.quick-actions"
+description = "herdr-plus: quick actions"
+
 # Ticket title under each workspace name, reported by /tabs-sync as $title.
 [ui.sidebar.spaces]
 rows = [
