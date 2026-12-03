@@ -138,7 +138,7 @@
                       "id": "changes",
                       "type": "block",
                       "content": {
-                        "mod": "ff-changes"
+                        "mod": "branch-changes"
                       }
                     }
                   ],
@@ -168,6 +168,16 @@
         }
       ],
       "resizable": false
+    },
+    {
+      "id": "b83d63fca6aec50b0c6588ff1b67c822e",
+      "type": "block",
+      "content": {
+        "mod": "agenttrail"
+      },
+      "size": {
+        "px": 340
+      }
     }
   ],
   "background": "canvas",
