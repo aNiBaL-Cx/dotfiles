@@ -22,7 +22,7 @@
       "command": "pane.split",
       "args": {
         "direction": "right",
-        "mod": "ticket-note"
+        "mod": "cx-linked-notes"
       }
     },
     "cmd-,": "app.settings",
