@@ -18,7 +18,13 @@
     "cmd-n": "space.new",
     "cmd-p": "mod.open:picker",
     "cmd-shift-p": "app.palette",
-    "cmd-shift-o": {"command": "pane.split", "args": {"direction": "right", "mod": "ticket-note"}},
+    "cmd-shift-o": {
+      "command": "pane.split",
+      "args": {
+        "direction": "right",
+        "mod": "ticket-note"
+      }
+    },
     "cmd-,": "app.settings",
     "cmd-d": "pane.split:right",
     "cmd-shift-d": "pane.split:down",
@@ -62,7 +68,11 @@
     "ctrl-6": "space.select:6",
     "ctrl-7": "space.select:7",
     "ctrl-8": "space.select:8",
-    "ctrl-9": "space.select:9"
+    "ctrl-9": "space.select:9",
+    "cmd-shift-a": "mod.open:over9k-new-menu",
+    "cmd-k": "mod.open:over9k-search",
+    "cmd-shift-x": "over9k.close-pane",
+    "cmd-shift-m": "over9k.chat"
   },
   "terminal": {
     "cmd-f": "terminal.search",
@@ -76,5 +86,9 @@
     "cmd-left": "send:\u0001",
     "cmd-right": "send:\u0005",
     "cmd-backspace": "send:\u0015"
+  },
+  "mod:over9k-switcher": {
+    "ctrl-tab": "over9k-switcher.next",
+    "ctrl-shift-tab": "over9k-switcher.prev"
   }
 }
