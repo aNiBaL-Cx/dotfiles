@@ -61,6 +61,7 @@ alias clf="claude --model fable"
 alias clo="claude --model opus"
 alias cls="claude --model sonnet"
 alias clh="claude --model haiku"
+alias cco='claude --agent coordinator'
 
 alias rv='git fetch origin master --quiet && critique review origin/master --agent claude'
 alias rvw='~/.config/herdr/plugins/github/persiyanov.reviewr-e87b654a74f8/bin/herdr-reviewr'
