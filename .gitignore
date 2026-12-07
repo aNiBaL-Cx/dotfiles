@@ -11,3 +11,7 @@ chrome/node_modules/
 # macOS and Python caches.
 .DS_Store
 __pycache__/
+
+# Herdr writes editor typings into cloned mods
+herdr-app/mods/*/*.d.ts
+herdr-app/mods/*/jsconfig.json

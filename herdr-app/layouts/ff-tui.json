@@ -79,7 +79,7 @@
           "id": "tabs",
           "type": "block",
           "content": {
-            "mod": "tabs"
+            "mod": "ff-tabs"
           },
           "size": {
             "px": 38
@@ -147,6 +147,32 @@
               ],
               "size": {
                 "px": 368
+              },
+              "min": 280,
+              "max": 900,
+              "hidden": true
+            },
+            {
+              "id": "timeline",
+              "type": "block",
+              "content": {
+                "mod": "over9k-prompts"
+              },
+              "size": {
+                "px": 368
+              },
+              "min": 280,
+              "max": 900,
+              "hidden": true
+            },
+            {
+              "id": "notes",
+              "type": "block",
+              "content": {
+                "mod": "cx-linked-notes"
+              },
+              "size": {
+                "px": 420
               },
               "min": 280,
               "max": 900,
