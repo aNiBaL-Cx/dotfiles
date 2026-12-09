@@ -15,3 +15,6 @@ __pycache__/
 # Herdr writes editor typings into cloned mods
 herdr-app/mods/*/*.d.ts
 herdr-app/mods/*/jsconfig.json
+
+# Per-project memory configuration (project-memory skill); never commit it.
+memory.config.local.json
