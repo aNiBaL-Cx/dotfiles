@@ -16,8 +16,10 @@ if sys.version_info < (3, 9) or os.name != "posix":
 CONFIG = "memory.config.local.json"
 REPO_ENV = {"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"}
 MAX_BYTES = 128 * 1024
-# C0/C1 controls (escape sequences, bells, backspace) and a CR not part of CRLF.
-TERMINAL_UNSAFE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]|\r(?!\n)")
+# C0/C1 controls (escape sequences, bells, backspace), a CR not part of CRLF,
+# and bidirectional controls that reorder displayed text.
+TERMINAL_UNSAFE = re.compile(
+    r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]|\r(?!\n)")
 
 
 class MemoryAccessError(ValueError):
@@ -50,6 +52,18 @@ def read_bytes(path):
     if len(data) > MAX_BYTES:
         raise MemoryAccessError("file exceeds size limit")
     return data
+
+
+def decode_entry(data):
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError:
+        raise MemoryAccessError("entry is not valid UTF-8") from None
+
+
+def display_escape(match):
+    code = ord(match.group())
+    return "\\x%02x" % code if code <= 0xFF else "\\u%04x" % code
 
 
 def hidden(parts):
@@ -98,14 +112,29 @@ def require_git_ignored(project):
 
 
 def load_config(project):
-    project = Path(project).resolve(strict=True)
+    # Specific, path-free messages for common setup failures.
+    try:
+        project = Path(project).resolve(strict=True)
+    except FileNotFoundError:
+        raise MemoryAccessError("project root does not exist") from None
     if not project.is_dir():
         raise MemoryAccessError("project root must be a directory")
-    raw = read_bytes(project / CONFIG)
+    try:
+        raw = read_bytes(project / CONFIG)
+    except FileNotFoundError:
+        raise MemoryAccessError("no %s in the project root; see the skill README" % CONFIG) from None
+    except PermissionError:
+        raise MemoryAccessError("configuration is not readable") from None
     require_git_ignored(project)
-    config = json.loads(raw.decode("utf-8"), object_pairs_hook=strict_object)
+    try:
+        config = json.loads(raw.decode("utf-8"), object_pairs_hook=strict_object)
+    except UnicodeDecodeError:
+        raise MemoryAccessError("configuration is not valid UTF-8") from None
+    except json.JSONDecodeError as error:
+        raise MemoryAccessError("configuration is not valid JSON: %s at line %d, column %d"
+                                % (error.msg, error.lineno, error.colno)) from None
     if not isinstance(config, dict) or set(config) != {"version", "root", "entries"}:
-        raise MemoryAccessError("invalid config fields")
+        raise MemoryAccessError("configuration must have exactly the fields version, root and entries")
     if type(config["version"]) is not int or config["version"] != 1:
         raise MemoryAccessError("unsupported config version")
     root_value = config["root"]
@@ -114,7 +143,10 @@ def load_config(project):
         raise MemoryAccessError("root must be an explicit path")
     if hidden(PurePath(root_value).parts):
         raise MemoryAccessError("hidden root is not allowed")
-    root = (project / root_value).resolve(strict=True)
+    try:
+        root = (project / root_value).resolve(strict=True)
+    except FileNotFoundError:
+        raise MemoryAccessError("memory root does not exist") from None
     if not root.is_dir():
         raise MemoryAccessError("memory root must be a directory")
     # A symlinked or external root must not land in a hidden directory. Hidden
@@ -141,6 +173,23 @@ def resolve_entry(root, entry):
     return resolved
 
 
+def check_absent(root, entry):
+    """Expected-absence check for an authorized new target: no content is read."""
+    parts = entry_path(entry).parts
+    candidate = root
+    for index, part in enumerate(parts):
+        candidate = candidate / part
+        try:
+            mode = candidate.lstat().st_mode
+        except FileNotFoundError:
+            return
+        if stat.S_ISLNK(mode):
+            raise MemoryAccessError("symlinked entry or ancestor is not allowed")
+        if index < len(parts) - 1 and not stat.S_ISDIR(mode):
+            raise MemoryAccessError("target path is blocked by a file")
+    raise MemoryAccessError("target already exists")
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--project", required=True, help="explicit active project root")
@@ -153,6 +202,9 @@ def main(argv=None):
     commands.add_parser(
         "hash", help="print the SHA-256 of one allowed entry's raw bytes, or 'absent' if it does not exist",
     ).add_argument("entry")
+    commands.add_parser(
+        "absent", help="print 'absent' if an authorized new target does not exist; needs no allowlist entry",
+    ).add_argument("entry")
     args = parser.parse_args(argv)
     try:
         root, entries = load_config(args.project)
@@ -160,6 +212,10 @@ def main(argv=None):
             print(json.dumps(entries, ensure_ascii=True))
             return 0
         entry = str(entry_path(args.entry))
+        if args.command == "absent":
+            check_absent(root, entry)
+            print("absent")
+            return 0
         if entry not in entries:
             raise MemoryAccessError("entry is not allowlisted")
         if args.command == "hash":
@@ -170,16 +226,20 @@ def main(argv=None):
                 return 0
             print(hashlib.sha256(data).hexdigest())
             return 0
-        data = read_bytes(resolve_entry(root, entry))
+        try:
+            data = read_bytes(resolve_entry(root, entry))
+        except FileNotFoundError:
+            raise MemoryAccessError("entry does not exist") from None
+        except PermissionError:
+            raise MemoryAccessError("entry is not readable") from None
         if args.json:
             # Lossless JSON: the digest matches content.encode("utf-8"). ASCII-only
             # output with escaped controls, DEL included, is terminal-safe.
             out = json.dumps({"entry": entry, "sha256": hashlib.sha256(data).hexdigest(),
-                              "content": data.decode("utf-8")}, ensure_ascii=True)
+                              "content": decode_entry(data)}, ensure_ascii=True)
             print(out.replace("\x7f", "\\u007f"))
         else:
-            text = data.decode("utf-8")
-            sys.stdout.write(TERMINAL_UNSAFE.sub(lambda m: "\\x%02x" % ord(m.group()), text))
+            sys.stdout.write(TERMINAL_UNSAFE.sub(display_escape, decode_entry(data)))
     except MemoryAccessError as error:
         print("project-memory: " + str(error), file=sys.stderr)
         return 2

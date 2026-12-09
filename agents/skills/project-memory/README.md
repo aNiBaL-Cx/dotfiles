@@ -8,8 +8,6 @@ A local implementation of the [project memory protocol](references/protocol.md):
 
 Per-project targets in `agents/skills-copy.local` only get skills they already have. `SKILLS_COPY_ADD=1 ./install.sh` adds every missing repo skill to every listed target, this one included; there is no per-skill selection.
 
-This skill was renamed from `memory`. The installer never removes skills, so delete a `memory` link or copy from an earlier install by hand; such a symlink dangles after the rename.
-
 For other clients, copy or link the whole skill directory into that client's skills directory. Do not copy only SKILL.md: it references bundled files. Discovery has not been verified in any client; check it in each one.
 
 Requires Python 3.9+ on macOS or Linux, with no external packages. Other versions and platforms exit with a clear error. Inside a Git checkout the helper also needs `git`; outside Git it does not.
@@ -36,7 +34,11 @@ In a Git checkout the helper refuses a config that is tracked or not ignored (`g
 
 ### Worktrees
 
-Each worktree needs its own config; the helper never falls back to the main checkout.
+The helper never falls back to the main checkout. Choose one option per project.
+
+**Shared configuration source** (no per-worktree copy): when `root` is absolute, the owner may approve the main checkout's config as the configuration source for that project's worktrees, for example in a standing instruction. The agent then passes the main checkout as `--project` explicitly while working in the worktree. The worktree and the configuration source stay distinct; the agent never searches for the source.
+
+**Per-worktree config**:
 
 1. Confirm the exclusion applies in the new worktree: `git -C <worktree> check-ignore -v memory.config.local.json`. `.git/info/exclude` is shared by all worktrees of a repository; a `.gitignore` rule applies only on branches that contain it.
 2. Copy the config: `cp <main-checkout>/memory.config.local.json <worktree>/`.
@@ -57,14 +59,15 @@ Invoke an operation explicitly, for example `project-memory checkpoint` or `proj
 
 - `list`: prints allowed entry names as JSON.
 - `read <entry> --json`: prints `{"entry", "sha256", "content"}`. `content` is the exact file text, JSON-escaped (ASCII only, so terminal-safe); `sha256` is computed from the same raw bytes. Use this for anything that may lead to a proposal.
-- `read <entry>`: prints one allowed file for display. Terminal control characters (C0/C1, DEL, a CR outside CRLF) are shown as `\xNN` escapes, so this output may differ from the raw bytes; do not hash it.
+- `read <entry>`: prints one allowed file for display. Terminal control characters (C0/C1, DEL, a CR outside CRLF) are shown as `\xNN` and bidirectional controls as `\uXXXX` escapes, so this output may differ from the raw bytes; do not hash it.
 - `hash <entry>`: prints the SHA-256 of the raw bytes, or `absent` when an allowlisted entry does not exist. Never prints content.
+- `absent <entry>`: prints `absent` if an owner-authorized new target does not exist, otherwise fails. Needs no allowlist entry and reads no content; path rules still apply.
 
 Files are limited to 128 KiB.
 
-It does not write memory, search broadly, make network calls, parse note instructions or contact a model API. Its only Git use is the read-only `check-ignore` above. Errors are one line without paths or tracebacks.
+It does not write memory, search broadly, make network calls, parse note instructions or contact a model API. Its only Git use is the read-only `check-ignore` above. Errors are one specific line, such as `no memory.config.local.json in the project root` or `configuration is not valid JSON: ... at line 3, column 5`, without paths or tracebacks.
 
-Proposal preconditions (`base: sha256:<digest>` or `base: absent`) and how to recheck them before applying are in the [protocol](references/protocol.md#proposals-approval-and-persistence).
+Proposal preconditions (`sha256`, `blob`, `commit` or `absent`) and how to recheck them before applying are in the [protocol](references/protocol.md#proposals-approval-and-persistence).
 
 ## Tests
 
@@ -74,7 +77,7 @@ Synthetic fixtures only. From this skill directory:
 python3 -m unittest discover -s tests -v
 ```
 
-Git tests run with a temporary `HOME`, global config and excludes file, no system config and no inherited `GIT_*` variables, so the user's Git setup cannot change results.
+Every helper run uses a temporary `HOME` and global Git config, no system config and no inherited `GIT_*` variables. Non-Git tests ignore the config through that temporary global excludes file, so a `TMPDIR` inside another Git checkout does not change results; `OuterRepositoryTests` checks this. In that case the one test needing a Git-free location is skipped.
 
 `MemoryTests.test_checkpoint_restore_workflow` in `tests/test_memory.py` simulates agents as separate helper processes and the owner's apply step as test code. It does not run any model or agent client.
 

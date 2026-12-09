@@ -138,7 +138,7 @@ has are touched; `SKILLS_COPY_ADD=1 ./install.sh` also adds the ones it lacks.
 No skill is ever removed. Missing dirs, relative paths and dirs that resolve to
 `~/.claude/skills`, `~/.agents/skills` or `agents/skills` are skipped.
 
-The optional `project-memory` skill (renamed from `memory`) implements a
+The optional `project-memory` skill implements a
 provider-neutral [protocol](agents/skills/project-memory/references/protocol.md)
 for curated knowledge shared across agents: explicit checkpoint, restore and
 recall, proposal-only contributions, owner approval. It reads an explicit,

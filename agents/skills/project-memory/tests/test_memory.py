@@ -10,6 +10,29 @@ import tempfile
 import unittest
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "memory.py"
+CONFIG = "memory.config.local.json"
+
+
+def isolated_env(home, ignore_config=False):
+    """No inherited GIT_* variables, no system config, a temporary HOME and global
+    config. With ignore_config, the global excludes file ignores the config, so a
+    temporary directory inside someone else's Git checkout still passes the check."""
+    home.mkdir(exist_ok=True)
+    config = home / "gitconfig"
+    text = ""
+    if ignore_config:
+        (home / "global-ignore").write_text(CONFIG + "\n", encoding="utf-8")
+        text = "[core]\n\texcludesFile = %s\n" % (home / "global-ignore")
+    config.write_text(text, encoding="utf-8")
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env.update(HOME=str(home), XDG_CONFIG_HOME=str(home / "xdg"), GIT_CONFIG_NOSYSTEM="1",
+               GIT_CONFIG_GLOBAL=str(config))
+    return env
+
+
+def inside_git_checkout(path):
+    path = Path(path).resolve()
+    return any((p / ".git").exists() for p in (path, *path.parents))
 
 
 class MemoryTests(unittest.TestCase):
@@ -24,6 +47,7 @@ class MemoryTests(unittest.TestCase):
         (self.root / "Approved.md").write_text("approved context\n", encoding="utf-8")
         (self.root / "Other.md").write_text("not approved", encoding="utf-8")
         self.config = self.project / "memory.config.local.json"
+        self.env = isolated_env(self.base / "home", ignore_config=True)
         self.write_config()
 
     def write_config(self, root="memory", entries=None, **extra):
@@ -34,7 +58,7 @@ class MemoryTests(unittest.TestCase):
     def run_memory(self, *args, project=None, env=None):
         return subprocess.run(
             [sys.executable, str(SCRIPT), "--project", str(project or self.project), *args],
-            text=True, capture_output=True, timeout=10, env=env,
+            text=True, capture_output=True, timeout=10, env=env or self.env,
         )
 
     def assert_denied(self, *args, project=None):
@@ -319,6 +343,51 @@ class MemoryTests(unittest.TestCase):
         self.read_json("Approved.md")
         self.assert_denied("read", "Other.md")
 
+    def test_specific_setup_errors(self):
+        cases = {
+            "no memory.config.local.json": lambda: self.config.unlink(),
+            "not valid JSON": lambda: self.config.write_text('{"version": 1,}', encoding="utf-8"),
+            "not valid UTF-8": lambda: self.config.write_bytes(b"\xff"),
+            "exactly the fields": lambda: self.config.write_text('{"version": 1}', encoding="utf-8"),
+            "memory root does not exist": lambda: self.write_config(root="nope"),
+        }
+        for expected, setup in cases.items():
+            with self.subTest(expected=expected):
+                setup()
+                result = self.assert_denied("list")
+                self.assertIn(expected, result.stderr)
+                self.assertNotIn(str(self.base), result.stderr)
+                self.write_config()
+        self.assertIn("project root does not exist",
+                      self.assert_denied("list", project=self.base / "missing").stderr)
+        self.write_config(entries=["Approved.md", "Missing.md"])
+        self.assertIn("entry does not exist", self.assert_denied("read", "Missing.md").stderr)
+        (self.root / "Bad.md").write_bytes(b"\xff")
+        self.write_config(entries=["Bad.md"])
+        self.assertIn("not valid UTF-8", self.assert_denied("read", "Bad.md", "--json").stderr)
+
+    def test_absent_for_authorized_new_target(self):
+        # Not on the read allowlist: absence can be checked, content cannot be read.
+        result = self.run_memory("absent", "New/Entry.md")
+        self.assertEqual((result.returncode, result.stdout), (0, "absent\n"))
+        self.assert_denied("read", "New/Entry.md")
+        self.assertIn("already exists", self.assert_denied("absent", "Other.md").stderr)
+        self.assertNotIn("not approved", self.run_memory("absent", "Other.md").stderr)
+        (self.root / "File.md").write_text("x", encoding="utf-8")
+        self.assertIn("blocked", self.assert_denied("absent", "File.md/Child.md").stderr)
+        (self.root / "Link").symlink_to(self.base, target_is_directory=True)
+        self.assert_denied("absent", "Link/New.md")
+        for name in ("../Outside.md", ".hidden/New.md", "New.txt", "evil\u202e.md"):
+            with self.subTest(name=repr(name)):
+                self.assert_denied("absent", name)
+
+    def test_bidi_controls_escaped_in_display_only(self):
+        raw = "safe \u202egnp.exe and \u2066x\u2069 \u200f\n"
+        (self.root / "Approved.md").write_text(raw, encoding="utf-8")
+        shown = self.run_memory("read", "Approved.md").stdout
+        self.assertEqual(shown, "safe \\u202egnp.exe and \\u2066x\\u2069 \\u200f\n")
+        self.assertEqual(json.loads(self.run_memory("read", "Approved.md", "--json").stdout)["content"], raw)
+
 def git(*args, cwd, env):
     subprocess.run(["git", *args], cwd=cwd, env=env, check=True, capture_output=True, timeout=10)
 
@@ -332,13 +401,8 @@ class GitTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.base = Path(self.temp.name)
-        home = self.base / "home"
-        home.mkdir()
-        self.global_config = home / "gitconfig"
-        self.global_config.write_text("", encoding="utf-8")
-        self.env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-        self.env.update(HOME=str(home), XDG_CONFIG_HOME=str(home / "xdg"), GIT_CONFIG_NOSYSTEM="1",
-                        GIT_CONFIG_GLOBAL=str(self.global_config))
+        self.env = isolated_env(self.base / "home")
+        self.global_config = self.base / "home" / "gitconfig"
         self.main = self.base / "main"
         self.main.mkdir()
         self.git("init", "-q")
@@ -407,6 +471,8 @@ class GitTests(unittest.TestCase):
         self.git("check-ignore", "-q", "memory.config.local.json", cwd=tree)
 
     def test_non_git_project_needs_no_git(self):
+        if inside_git_checkout(self.base):
+            self.skipTest("TMPDIR is inside a Git checkout: no Git-free location to test")
         plain = self.base / "plain"
         plain.mkdir()
         self.configure(plain, "notes", "plain")
@@ -417,6 +483,22 @@ class GitTests(unittest.TestCase):
         result = self.read(self.main, env={"PATH": ""})
         self.assertEqual(result.stdout, "")
         self.assertIn("git is required", result.stderr)
+
+@unittest.skipUnless(shutil.which("git"), "git not installed")
+class OuterRepositoryTests(unittest.TestCase):
+    def test_suite_passes_with_tmpdir_inside_a_git_checkout(self):
+        """Regression: TMPDIR inside another Git checkout must not change results."""
+        with tempfile.TemporaryDirectory() as outer:
+            git("init", "-q", cwd=outer, env=isolated_env(Path(outer) / "home"))
+            tmp = Path(outer) / "tmp"
+            tmp.mkdir()
+            result = subprocess.run(
+                [sys.executable, "-m", "unittest", "test_memory.MemoryTests", "test_memory.GitTests"],
+                cwd=Path(__file__).resolve().parent, env=dict(os.environ, TMPDIR=str(tmp)),
+                text=True, capture_output=True, timeout=300)
+            self.assertEqual(result.returncode, 0, result.stderr[-3000:])
+            self.assertIn("skipped=1", result.stderr)  # only the Git-free location test
+
 
 if __name__ == "__main__":
     unittest.main()
