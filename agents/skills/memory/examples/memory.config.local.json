@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "root": "notes/memory",
+  "entries": [
+    "Preferences.md",
+    "Workflows/Development.md"
+  ]
+}

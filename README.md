@@ -138,6 +138,10 @@ has are touched; `SKILLS_COPY_ADD=1 ./install.sh` also adds the ones it lacks.
 No skill is ever removed. Missing dirs, relative paths and dirs that resolve to
 `~/.claude/skills`, `~/.agents/skills` or `agents/skills` are skipped.
 
+The optional `memory` skill uses an explicit, untracked per-project configuration
+and an exact Markdown read allowlist. It does not discover other vaults, write
+memory or synchronize automatically. See [setup and limits](agents/skills/memory/README.md).
+
 Third-party skills are not copied here; install them from their own repos, which
 also keeps them updatable (`npx skills update -g`):
 
