@@ -14,6 +14,7 @@ if sys.version_info < (3, 9) or os.name != "posix":
     sys.exit("project-memory: requires Python 3.9 or newer on macOS or Linux")
 
 CONFIG = "memory.config.local.json"
+REPO_ENV = {"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"}
 MAX_BYTES = 128 * 1024
 # C0/C1 controls (escape sequences, bells, backspace) and a CR not part of CRLF.
 TERMINAL_UNSAFE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]|\r(?!\n)")
@@ -79,7 +80,9 @@ def require_git_ignored(project):
     # Only inside a Git checkout: projects outside Git need no Git binary.
     if not any((p / ".git").exists() for p in (project, *project.parents)):
         return
-    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    # Drop variables that redirect Git to another repository or index; keep the
+    # user's configuration, including global excludes.
+    env = {k: v for k, v in os.environ.items() if k not in REPO_ENV}
     try:
         # Exit 0 only when ignored and untracked; tracked files never match.
         result = subprocess.run(
@@ -143,9 +146,13 @@ def main(argv=None):
     parser.add_argument("--project", required=True, help="explicit active project root")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("list", help="list allowed entry names, not content")
-    for name, text in (("read", "read one allowed entry; control characters are escaped"),
-                       ("hash", "print the SHA-256 of one allowed entry's raw bytes")):
-        commands.add_parser(name, help=text).add_argument("entry")
+    read = commands.add_parser("read", help="read one allowed entry; control characters are escaped")
+    read.add_argument("entry")
+    read.add_argument("--json", action="store_true",
+                      help='print {"entry", "sha256", "content"}: exact text and the digest of the same raw bytes')
+    commands.add_parser(
+        "hash", help="print the SHA-256 of one allowed entry's raw bytes, or 'absent' if it does not exist",
+    ).add_argument("entry")
     args = parser.parse_args(argv)
     try:
         root, entries = load_config(args.project)
@@ -155,9 +162,21 @@ def main(argv=None):
         entry = str(entry_path(args.entry))
         if entry not in entries:
             raise MemoryAccessError("entry is not allowlisted")
-        data = read_bytes(resolve_entry(root, entry))
         if args.command == "hash":
+            try:
+                data = read_bytes(resolve_entry(root, entry))
+            except FileNotFoundError:
+                print("absent")  # precondition for a new-entry proposal
+                return 0
             print(hashlib.sha256(data).hexdigest())
+            return 0
+        data = read_bytes(resolve_entry(root, entry))
+        if args.json:
+            # Lossless JSON: the digest matches content.encode("utf-8"). ASCII-only
+            # output with escaped controls, DEL included, is terminal-safe.
+            out = json.dumps({"entry": entry, "sha256": hashlib.sha256(data).hexdigest(),
+                              "content": data.decode("utf-8")}, ensure_ascii=True)
+            print(out.replace("\x7f", "\\u007f"))
         else:
             text = data.decode("utf-8")
             sys.stdout.write(TERMINAL_UNSAFE.sub(lambda m: "\\x%02x" % ord(m.group()), text))

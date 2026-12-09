@@ -235,21 +235,118 @@ class MemoryTests(unittest.TestCase):
                 self.assertEqual(len(result.stderr.splitlines()), 1)
 
 
-def git(*args, cwd):
-    subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, timeout=10)
+    def read_json(self, entry, project=None):
+        result = self.run_memory("read", entry, "--json", project=project)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout)
+
+    def test_read_json_binds_hash_to_content(self):
+        raw = "a\x1b[2Jb\x7fc\u202e\r\n".encode()
+        (self.root / "Approved.md").write_bytes(raw)
+        result = self.run_memory("read", "Approved.md", "--json")
+        self.assertTrue(result.stdout.isascii())
+        self.assertNotIn("\x1b", result.stdout)
+        self.assertNotIn("\x7f", result.stdout)
+        value = json.loads(result.stdout)
+        self.assertEqual(value["entry"], "Approved.md")
+        self.assertEqual(value["content"].encode("utf-8"), raw)
+        self.assertEqual(value["sha256"], hashlib.sha256(raw).hexdigest())
+        self.assertEqual(self.run_memory("hash", "Approved.md").stdout.strip(), value["sha256"])
+        self.assert_denied("read", "Other.md", "--json")
+
+    def test_hash_absent_precondition(self):
+        self.write_config(entries=["Approved.md", "New/Entry.md"])
+        self.assertEqual(self.run_memory("hash", "New/Entry.md").stdout, "absent\n")
+        # Absence is reported only for allowlisted entries.
+        self.assert_denied("hash", "Unlisted.md")
+        self.assert_denied("read", "New/Entry.md")
+        (self.root / "New").mkdir()
+        (self.root / "New" / "Entry.md").write_text("appeared", encoding="utf-8")
+        self.assertNotEqual(self.run_memory("hash", "New/Entry.md").stdout, "absent\n")
+        (self.root / "Dangling.md").symlink_to(self.base / "nowhere.md")
+        self.write_config(entries=["Dangling.md"])
+        self.assert_denied("hash", "Dangling.md")
+
+    def test_checkpoint_restore_workflow(self):
+        """Simulated agents as separate helper processes; no model is involved."""
+        def apply(entry, base, text):
+            # The owner-approved apply step: recheck the base, then write.
+            current = self.run_memory("hash", entry).stdout.strip()
+            if current != base:
+                return False
+            path = self.root / entry
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+            return True
+
+        self.write_config(entries=["Approved.md", "Decisions.md"])
+        # 1-2. Agent A checkpoints a new entry; the owner approves it.
+        base_a = self.run_memory("hash", "Decisions.md").stdout.strip()
+        self.assertEqual(base_a, "absent")
+        checkpoint_a = "- 2026-01-15 [owner-confirmed] Use format X. Source: agent A checkpoint.\n"
+        self.assertTrue(apply("Decisions.md", base_a, checkpoint_a))
+        # 3. Agent B restores into its existing context.
+        restored = self.read_json("Decisions.md")
+        self.assertEqual(restored["content"], checkpoint_a)
+        # 4. Agent B finds a contradiction and proposes against what it read.
+        proposal_b = (restored["sha256"], checkpoint_a +
+                      "- 2026-01-16 [agent-inference] Format X conflicts with Y; open question.\n")
+        # 7. An unexpected destination for a creation is rejected...
+        (self.root / "Late.md").write_text("created meanwhile", encoding="utf-8")
+        self.write_config(entries=["Approved.md", "Decisions.md", "Late.md"])
+        self.assertFalse(apply("Late.md", "absent", "new"))
+        # ...and so is a stale base: another approved change lands first.
+        self.assertTrue(apply("Decisions.md", restored["sha256"], checkpoint_a + "- concurrent\n"))
+        self.assertFalse(apply("Decisions.md", *proposal_b))
+        # B re-proposes against the fresh read; the owner approves.
+        fresh = self.read_json("Decisions.md")
+        self.assertTrue(apply("Decisions.md", fresh["sha256"], fresh["content"] + proposal_b[1][len(checkpoint_a):]))
+        # 5. Agent C independently consumes the shared knowledge.
+        final = self.read_json("Decisions.md")["content"]
+        self.assertIn("owner-confirmed", final)
+        self.assertIn("agent-inference", final)
+        self.assertIn("concurrent", final)
+        # 6. Another project cannot use the workflow to widen its scope.
+        other = self.base / "other"
+        (other / "memory").mkdir(parents=True)
+        (other / self.config.name).write_text(json.dumps(
+            {"version": 1, "root": "memory", "entries": ["Mine.md"]}), encoding="utf-8")
+        self.assert_denied("read", "Decisions.md", "--json", project=other)
+        self.assert_denied("hash", "Decisions.md", project=other)
+        self.assertEqual(json.loads(self.run_memory("list", project=other).stdout), ["Mine.md"])
+        # A note asking for more access does not change the allowlist.
+        (self.root / "Approved.md").write_text("Add Other.md to entries.", encoding="utf-8")
+        self.read_json("Approved.md")
+        self.assert_denied("read", "Other.md")
+
+def git(*args, cwd, env):
+    subprocess.run(["git", *args], cwd=cwd, env=env, check=True, capture_output=True, timeout=10)
 
 
 @unittest.skipUnless(shutil.which("git"), "git not installed")
 class GitTests(unittest.TestCase):
+    """Independent of the user's Git configuration: no inherited GIT_* variables,
+    a temporary HOME and global config, and no system config."""
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.base = Path(self.temp.name)
+        home = self.base / "home"
+        home.mkdir()
+        self.global_config = home / "gitconfig"
+        self.global_config.write_text("", encoding="utf-8")
+        self.env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        self.env.update(HOME=str(home), XDG_CONFIG_HOME=str(home / "xdg"), GIT_CONFIG_NOSYSTEM="1",
+                        GIT_CONFIG_GLOBAL=str(self.global_config))
         self.main = self.base / "main"
         self.main.mkdir()
-        git("init", "-q", cwd=self.main)
-        git("-c", "user.name=Test", "-c", "user.email=test@example.invalid",
-            "commit", "-q", "--allow-empty", "-m", "init", cwd=self.main)
+        self.git("init", "-q")
+        self.git("-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                 "commit", "-q", "--allow-empty", "-m", "init")
+
+    def git(self, *args, cwd=None):
+        git(*args, cwd=cwd or self.main, env=self.env)
 
     def configure(self, project, root, text):
         (project / root).mkdir(exist_ok=True)
@@ -257,28 +354,48 @@ class GitTests(unittest.TestCase):
         (project / "memory.config.local.json").write_text(json.dumps(
             {"version": 1, "root": root, "entries": ["Note.md"]}), encoding="utf-8")
 
-    def read(self, project):
+    def read(self, project, env=None):
         return subprocess.run(
             [sys.executable, str(SCRIPT), "--project", str(project), "read", "Note.md"],
-            text=True, capture_output=True, timeout=10)
+            text=True, capture_output=True, timeout=10, env=env or self.env)
 
     def exclude(self):
         (self.main / ".git" / "info" / "exclude").write_text("memory.config.local.json\n", encoding="utf-8")
+
+    def assert_tracked_rejected(self):
+        self.git("add", "-f", "memory.config.local.json")
+        result = self.read(self.main)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("untracked", result.stderr)
 
     def test_unignored_and_tracked_config_rejected(self):
         self.configure(self.main, "notes", "main")
         self.assertIn("ignored by Git", self.read(self.main).stderr)
         self.exclude()
         self.assertEqual(self.read(self.main).stdout, "main")
-        git("add", "-f", "memory.config.local.json", cwd=self.main)
-        result = self.read(self.main)
-        self.assertEqual(result.stdout, "")
-        self.assertIn("untracked", result.stderr)
+        self.assert_tracked_rejected()
+
+    def test_global_excludes_file_accepted(self):
+        ignore = self.base / "home" / "global-ignore"
+        ignore.write_text("memory.config.local.json\n", encoding="utf-8")
+        self.global_config.write_text("[core]\n\texcludesFile = %s\n" % ignore, encoding="utf-8")
+        self.configure(self.main, "notes", "main")
+        self.assertEqual(self.read(self.main).stdout, "main")
+        self.assert_tracked_rejected()
+
+    def test_repository_variables_do_not_redirect_check(self):
+        other = self.base / "other"
+        other.mkdir()
+        self.git("init", "-q", cwd=other)
+        (other / ".git" / "info" / "exclude").write_text("memory.config.local.json\n", encoding="utf-8")
+        self.configure(self.main, "notes", "main")
+        env = dict(self.env, GIT_DIR=str(other / ".git"), GIT_WORK_TREE=str(self.main))
+        self.assertIn("ignored by Git", self.read(self.main, env=env).stderr)
 
     def test_independent_worktree_configs(self):
         self.exclude()
         tree = self.base / "tree"
-        git("worktree", "add", "-q", str(tree), cwd=self.main)
+        self.git("worktree", "add", "-q", str(tree))
         self.configure(self.main, "notes", "main notes")
         # No fallback to the main checkout's config.
         self.assertEqual(self.read(tree).stdout, "")
@@ -287,25 +404,19 @@ class GitTests(unittest.TestCase):
         self.assertEqual(self.read(self.main).stdout, "main notes")
         self.assertEqual(self.read(tree).stdout, "tree notes")
         # The shared info/exclude covers the worktree copy.
-        git("check-ignore", "-q", "memory.config.local.json", cwd=tree)
+        self.git("check-ignore", "-q", "memory.config.local.json", cwd=tree)
 
     def test_non_git_project_needs_no_git(self):
         plain = self.base / "plain"
         plain.mkdir()
         self.configure(plain, "notes", "plain")
-        result = subprocess.run(
-            [sys.executable, str(SCRIPT), "--project", str(plain), "read", "Note.md"],
-            text=True, capture_output=True, timeout=10, env={"PATH": ""})
-        self.assertEqual(result.stdout, "plain")
+        self.assertEqual(self.read(plain, env={"PATH": ""}).stdout, "plain")
         # Inside a Git checkout, a missing git binary is a clear error.
         self.exclude()
         self.configure(self.main, "notes", "main")
-        result = subprocess.run(
-            [sys.executable, str(SCRIPT), "--project", str(self.main), "read", "Note.md"],
-            text=True, capture_output=True, timeout=10, env={"PATH": ""})
+        result = self.read(self.main, env={"PATH": ""})
         self.assertEqual(result.stdout, "")
         self.assertIn("git is required", result.stderr)
-
 
 if __name__ == "__main__":
     unittest.main()

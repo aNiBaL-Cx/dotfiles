@@ -1,6 +1,6 @@
 # Project memory skill
 
-A generic, opt-in Markdown memory skill for agent sessions. It works next to each client's native memory and does not change it. Install the same files in each agent; select memory independently per project. There is no dependency on a particular model, Git host, vault layout or Obsidian.
+A local implementation of the [project memory protocol](references/protocol.md): curated, shared Markdown knowledge that independent agents read and contribute to under the owner's control. It adds to each client's native memory and does not change it. Agents that cannot run this skill, such as one reaching the vault through a repository connector, follow the protocol directly under the same rules. There is no dependency on a particular model, Git host, vault layout or Obsidian.
 
 ## Install and distribution
 
@@ -49,23 +49,22 @@ The helper enforces an allowlist relative to an owner-selected root. It is not a
 
 Example: project A can point at its own approved memory and project B at a different one. Multiple agents in A can read the same approved files, if their provider and execution environment are permitted.
 
-## Professional use
-
-Use only storage, data handling and agent providers authorized by the organization that owns the data. Storage you own or control is not authorized for an organization's data by that fact alone. A private repository does not make confidential information safe. Never point a work project's config at personal storage without the organization's authorization.
+Authorization, privacy and professional use are defined once, in the [protocol](references/protocol.md#authorization).
 
 ## Use
 
-Ask the agent for a project-memory operation: recall, propose a memory, reflect, consolidate, audit, plan a sync or plan forgetting. The helper:
+Invoke an operation explicitly, for example `project-memory checkpoint` or `project-memory restore`; these are conceptual requests, not verified client syntax. Nothing runs at session start or end. The helper:
 
 - `list`: prints allowed entry names as JSON.
-- `read <entry>`: prints one allowed file, up to 128 KiB. Terminal control characters (C0/C1, DEL, a CR outside CRLF) are printed as `\xNN` escapes.
-- `hash <entry>`: prints the SHA-256 of the file's raw bytes, never the content.
+- `read <entry> --json`: prints `{"entry", "sha256", "content"}`. `content` is the exact file text, JSON-escaped (ASCII only, so terminal-safe); `sha256` is computed from the same raw bytes. Use this for anything that may lead to a proposal.
+- `read <entry>`: prints one allowed file for display. Terminal control characters (C0/C1, DEL, a CR outside CRLF) are shown as `\xNN` escapes, so this output may differ from the raw bytes; do not hash it.
+- `hash <entry>`: prints the SHA-256 of the raw bytes, or `absent` when an allowlisted entry does not exist. Never prints content.
+
+Files are limited to 128 KiB.
 
 It does not write memory, search broadly, make network calls, parse note instructions or contact a model API. Its only Git use is the read-only `check-ignore` above. Errors are one line without paths or tracebacks.
 
-### Stale-proposal check
-
-A proposal records the target's `hash` output. Before applying an approved proposal, rerun `hash` on the target. If the digest differs, stop and re-propose against the new content. The hash detects changes made before that check; it does not make the write atomic or prevent concurrent modification.
+Proposal preconditions (`base: sha256:<digest>` or `base: absent`) and how to recheck them before applying are in the [protocol](references/protocol.md#proposals-approval-and-persistence).
 
 ## Tests
 
@@ -75,7 +74,9 @@ Synthetic fixtures only. From this skill directory:
 python3 -m unittest discover -s tests -v
 ```
 
-See [policy](references/policy.md) for review and isolation and [schema](references/memory-schema.md) for suggested metadata.
+Git tests run with a temporary `HOME`, global config and excludes file, no system config and no inherited `GIT_*` variables, so the user's Git setup cannot change results.
+
+`MemoryTests.test_checkpoint_restore_workflow` in `tests/test_memory.py` simulates agents as separate helper processes and the owner's apply step as test code. It does not run any model or agent client.
 
 ## Limitations
 
