@@ -4,6 +4,16 @@ set -euo pipefail
 
 repo="$(cd "$(dirname "$0")" && pwd)"
 
+# Global Git exclusions are opt-in: they affect every local repository.
+if [ "${INSTALL_GIT_IGNORE:-0}" = 1 ]; then
+  if command -v python3 >/dev/null 2>&1 && command -v git >/dev/null 2>&1; then
+    python3 "$repo/git/install-ignore.py"
+  else
+    echo "Git exclusions not installed (git and python3 required)" >&2
+    exit 1
+  fi
+fi
+
 ln -sfn "$repo/tmux/tmux.conf" "$HOME/.tmux.conf"
 echo "linked ~/.tmux.conf"
 

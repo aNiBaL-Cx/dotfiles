@@ -147,6 +147,49 @@ npx skills add https://github.com/kepano/obsidian-skills -g -y \
   -s obsidian-markdown -s obsidian-bases -s json-canvas
 ```
 
+## Global Git exclusions (opt-in)
+
+Shared rules live in `git/ignore`. Install or refresh them independently:
+
+```sh
+python3 git/install-ignore.py
+# Or include this step in the normal installer:
+INSTALL_GIT_IGNORE=1 ./install.sh
+```
+
+Requires Git and Python 3 on macOS/Linux. The normal installer does not
+change global exclusions unless explicitly requested. The helper uses an
+existing global `core.excludesFile` if configured, otherwise Git's default
+`$XDG_CONFIG_HOME/git/ignore` (normally `~/.config/git/ignore`). It does not
+write Git configuration, identities or credentials.
+
+The helper maintains a marked block at the top of the file and keeps local
+rules below it byte-for-byte, with local negations taking precedence. Exact
+rules already present locally are not duplicated. Add new shared patterns
+to `git/ignore`, then rerun the helper; edit the local file outside the marked
+block for machine-specific rules. To uninstall, remove just the marked block.
+No symlink to the public repository is created.
+
+The initial list is deliberately small: macOS metadata and explicitly local
+agent configuration. Do not add broad project-specific exclusions (such as
+all logs, dependencies or environment files) here without reviewing their
+impact. Global exclusions are convenience, not a security boundary: local
+repository configuration and ignore rules can override them, and tracked
+files or force-adds are unaffected. Keep sensitive project exclusions in the
+repository's own policy as appropriate.
+
+Relative paths, system-only exclusions settings, non-regular or linked
+target files, and malformed managed blocks require manual integration. The
+helper preserves ordinary file mode bits, not extended attributes or ACLs;
+do not run it concurrently with another editor. Conditional Git configuration
+and per-repository overrides may select a different exclusions file.
+Verify the effective behavior in each relevant repository:
+
+```sh
+git check-ignore -v memory.config.local.json
+python3 git/test-install-ignore.py
+```
+
 ## Tests
 
 Scripts under `tmux/scripts/` are testable headless via env-var overrides
