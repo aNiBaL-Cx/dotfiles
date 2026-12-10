@@ -496,7 +496,7 @@ class ContextTests(unittest.TestCase):
                          {"state": "enabled", "version": 1, "default": "default", "contexts": ["default"]})
         self.assertEqual(self.listed(), ["Profile.md"])
         self.assertEqual(self.listed("default"), ["Profile.md"])
-        self.assertEqual(self.listed("all"), {"default": ["Profile.md"]})
+        self.assertEqual(self.listed("all"), {"available": {"default": ["Profile.md"]}, "unavailable": {}})
         # Exact files only: no directory authorization in version 1.
         self.assertIn("not allowlisted", self.denied("read", "Topics/Alpha.md"))
         self.config.write_text(json.dumps({"version": 1, "root": str(self.work), "entries": [],
@@ -508,8 +508,9 @@ class ContextTests(unittest.TestCase):
         self.assertEqual(self.ok("read", "Profile.md"), "work profile")
         self.assertEqual(self.listed("general"), ["Profile.md"])
         self.assertEqual(self.ok("read", "Profile.md", context="general"), "general profile")
-        self.assertEqual(self.listed("all"), {"general": ["Profile.md"],
-                                              "project": ["Profile.md", "Topics/Alpha.md"]})
+        self.assertEqual(self.listed("all"), {"available": {"general": ["Profile.md"],
+                                                            "project": ["Profile.md", "Topics/Alpha.md"]},
+                                              "unavailable": {}})
         self.assertIn("one context", self.denied("read", "Profile.md", context="all"))
 
     def test_unknown_context_has_no_fallback(self):
@@ -522,7 +523,14 @@ class ContextTests(unittest.TestCase):
         self.assertEqual(self.ok("read", "Profile.md"), "work profile")
         self.assertIn("memory root does not exist", self.denied("list", context="general"))
         self.assertIn("memory root does not exist", self.denied("read", "Profile.md", context="general"))
-        self.assertIn("memory root does not exist", self.denied("list", context="all"))
+        # A multi-context listing reports the unavailable context and continues.
+        self.assertEqual(self.listed("all"), {"available": {"project": ["Profile.md", "Topics/Alpha.md"]},
+                                              "unavailable": {"general": "memory root does not exist"}})
+        shutil.rmtree(self.work)
+        result = self.run_memory("list", context="all")
+        self.assertEqual(result.returncode, 2)
+        self.assertEqual(json.loads(result.stdout)["available"], {})
+        self.assertNotIn(str(self.base), result.stdout)
 
     def test_multi_context_isolation(self):
         # Directory scopes are per context: general authorizes no directory.
@@ -616,6 +624,67 @@ class ContextTests(unittest.TestCase):
         # Reading one entry needs no discovery.
         self.assertEqual(self.ok("read", "Topics/Many/N0001.md"), "")
 
+    def test_absent_respects_exclusions(self):
+        # Same answer whether the excluded target exists or not: no existence leak.
+        for name in ("Topics/Private/Secret.md", "Topics/Private/New.md", "Topics/private/New.md"):
+            with self.subTest(name=name):
+                self.assertIn("entry is excluded", self.denied("absent", name))
+        # An authorized new target outside every read scope can still be checked.
+        self.assertEqual(self.ok("absent", "Elsewhere/New.md"), "absent\n")
+        self.assertEqual(self.ok("absent", "Topics/New.md"), "absent\n")
+
+    def test_version_errors(self):
+        cases = {
+            '{"root": "m", "entries": []}': "must have a version",
+            '{"version": "1", "root": "m", "entries": []}': "integer 1 or 2",
+            '{"version": true, "root": "m", "entries": []}': "integer 1 or 2",
+            '{"version": 1.0, "root": "m", "entries": []}': "integer 1 or 2",
+            '{"version": 3, "enabled": true}': "supported versions are 1 and 2",
+            '[1]': "must be a JSON object",
+            '{"version": 1, "enabled": true, "root": "m", "entries": []}': "exactly the fields",
+            '{"version": 2, "root": "m", "entries": []}': "enabled must be true or false",
+        }
+        for payload, expected in cases.items():
+            with self.subTest(payload=payload):
+                self.config.write_text(payload, encoding="utf-8")
+                self.assertIn(expected, self.denied("status"))
+
+    def check(self, value):
+        candidate = self.base / "proposed.json"
+        candidate.write_text(value if isinstance(value, str) else json.dumps(value), encoding="utf-8")
+        return subprocess.run(
+            [sys.executable, str(SCRIPT), "--project", str(self.project), "check", str(candidate)],
+            text=True, capture_output=True, timeout=10, env=self.env)
+
+    def test_check_validates_before_replacement(self):
+        before = self.config.read_bytes()
+        proposed = {"version": 2, "enabled": True, "default": "project",
+                    "contexts": {"project": self.contexts["project"]}}
+        result = self.check(proposed)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout), {"state": "enabled", "version": 2, "default": "project",
+                                                     "contexts": ["project"], "valid": True})
+        bad_root = dict(self.contexts, general={"root": str(self.base / "missing")})
+        for bad, expected in ((dict(proposed, contexts=bad_root), 'context "general": memory root does not exist'),
+                              ('{"version": 2,}', "not valid JSON"),
+                              (dict(proposed, default="other"), "default must name"),
+                              (dict(proposed, contexts={"project": dict(self.contexts["project"],
+                                                                        directories=["../x"])}), "explicit")):
+            with self.subTest(expected=expected):
+                result = self.check(bad)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(result.stdout, "")
+                self.assertIn(expected, result.stderr)
+                self.assertNotIn(str(self.base), result.stderr)
+        # The helper writes nothing: the active configuration is untouched and still works.
+        self.assertEqual(self.config.read_bytes(), before)
+        self.assertEqual(self.ok("read", "Profile.md"), "work profile")
+        # A disabled proposal needs no roots; a first configuration can be checked too.
+        self.config.unlink()
+        self.assertEqual(json.loads(self.check({"version": 2, "enabled": False}).stdout),
+                         {"state": "disabled", "valid": True})
+        self.assertFalse(self.config.exists())
+
     @unittest.skipIf(os.geteuid() == 0, "root reads files regardless of permissions")
     def test_listing_reads_no_content(self):
         locked = self.work / "Topics" / "Locked.md"
@@ -707,6 +776,32 @@ class GitTests(unittest.TestCase):
         self.assertEqual(self.read(tree).stdout, "tree notes")
         # The shared info/exclude covers the worktree copy.
         self.git("check-ignore", "-q", "memory.config.local.json", cwd=tree)
+
+    def test_disabled_main_config_as_worktree_source(self):
+        self.exclude()
+        (self.main / "memory.config.local.json").write_text('{"version": 2, "enabled": false}', encoding="utf-8")
+        tree = self.base / "tree"
+        self.git("worktree", "add", "-q", str(tree))
+
+        def run(project, *args):
+            return subprocess.run([sys.executable, str(SCRIPT), "--project", str(project), *args],
+                                  text=True, capture_output=True, timeout=10, env=self.env)
+        # Explicit source selection: the agent passes the main checkout. No roots needed.
+        self.assertEqual(json.loads(run(self.main, "status").stdout), {"state": "disabled"})
+        self.assertIn("disabled", run(self.main, "list").stderr)
+        # No automatic fallback: the worktree alone is still unconfigured.
+        self.assertEqual(json.loads(run(tree, "status").stdout), {"state": "unconfigured"})
+
+    def test_check_requires_git_exclusion(self):
+        candidate = self.base / "proposed.json"
+        candidate.write_text('{"version": 2, "enabled": false}', encoding="utf-8")
+        args = [sys.executable, str(SCRIPT), "--project", str(self.main), "check", str(candidate)]
+        result = subprocess.run(args, text=True, capture_output=True, timeout=10, env=self.env)
+        self.assertIn("ignored by Git", result.stderr)
+        self.exclude()
+        result = subprocess.run(args, text=True, capture_output=True, timeout=10, env=self.env)
+        self.assertEqual(json.loads(result.stdout), {"state": "disabled", "valid": True})
+        self.assertFalse((self.main / "memory.config.local.json").exists())
 
     def test_non_git_project_needs_no_git(self):
         if inside_git_checkout(self.base):

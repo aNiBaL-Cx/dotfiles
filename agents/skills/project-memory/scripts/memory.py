@@ -113,6 +113,7 @@ def folded(parts):
 
 def require_git_ignored(project):
     # Only inside a Git checkout: projects outside Git need no Git binary.
+    # check-ignore works on a name, so this also runs before the file exists.
     if not any((p / ".git").exists() for p in (project, *project.parents)):
         return
     # Drop variables that redirect Git to another repository or index; keep the
@@ -132,16 +133,20 @@ def require_git_ignored(project):
         raise MemoryAccessError("could not verify the configuration with Git")
 
 
-def load_config(project):
-    """Return (project, config), config None when there is no configuration file.
-    Validates every field but does not touch any memory root."""
-    # Specific, path-free messages for common setup failures.
+def project_root(project):
     try:
         project = Path(project).resolve(strict=True)
     except FileNotFoundError:
         raise MemoryAccessError("project root does not exist") from None
     if not project.is_dir():
         raise MemoryAccessError("project root must be a directory")
+    return project
+
+
+def load_config(project):
+    """Return (project, config), config None when there is no configuration file.
+    Validates every field but does not touch any memory root."""
+    project = project_root(project)
     try:
         raw = read_bytes(project / CONFIG)
     except FileNotFoundError:
@@ -149,6 +154,11 @@ def load_config(project):
     except PermissionError:
         raise MemoryAccessError("configuration is not readable") from None
     require_git_ignored(project)
+    return project, parse_config(raw)
+
+
+def parse_config(raw):
+    # Specific, path-free messages for common setup failures.
     try:
         config = json.loads(raw.decode("utf-8"), object_pairs_hook=strict_object)
     except UnicodeDecodeError:
@@ -156,15 +166,43 @@ def load_config(project):
     except json.JSONDecodeError as error:
         raise MemoryAccessError("configuration is not valid JSON: %s at line %d, column %d"
                                 % (error.msg, error.lineno, error.colno)) from None
-    if isinstance(config, dict) and type(config.get("version")) is int and config["version"] == 2:
-        return project, parse_v2(config)
-    if not isinstance(config, dict) or set(config) != {"version", "root", "entries"}:
+    if not isinstance(config, dict):
+        raise MemoryAccessError("configuration must be a JSON object")
+    if "version" not in config:
+        raise MemoryAccessError("configuration must have a version")
+    if type(config["version"]) is not int:
+        raise MemoryAccessError("version must be the integer 1 or 2")
+    if config["version"] == 2:
+        return parse_v2(config)
+    if config["version"] != 1:
+        raise MemoryAccessError("unsupported config version; supported versions are 1 and 2")
+    if set(config) != {"version", "root", "entries"}:
         raise MemoryAccessError("configuration must have exactly the fields version, root and entries")
-    if type(config["version"]) is not int or config["version"] != 1:
-        raise MemoryAccessError("unsupported config version")
     # Version 1: one context, exact files only, unchanged permissions.
     context = parse_context({"root": config["root"], "entries": config["entries"]})
-    return project, {"version": 1, "enabled": True, "default": "default", "contexts": {"default": context}}
+    return {"version": 1, "enabled": True, "default": "default", "contexts": {"default": context}}
+
+
+def check_candidate(project, candidate):
+    """Validate a proposed configuration file with the same rules as normal use,
+    before it replaces the active one: schema, every enabled context's root and
+    the Git exclusion of the target name. Reads no memory and writes nothing."""
+    project = project_root(project)
+    try:
+        raw = read_bytes(Path(candidate))
+    except FileNotFoundError:
+        raise MemoryAccessError("proposed configuration does not exist") from None
+    except PermissionError:
+        raise MemoryAccessError("proposed configuration is not readable") from None
+    require_git_ignored(project)
+    config = parse_config(raw)
+    if config["enabled"]:
+        for name, context in sorted(config["contexts"].items()):
+            try:
+                resolve_root(project, context["root"])
+            except MemoryAccessError as error:
+                raise MemoryAccessError('context "%s": %s' % (name, error)) from None
+    return config
 
 
 def parse_v2(config):
@@ -359,6 +397,9 @@ def main(argv=None):
     parser.add_argument("--context", help='memory context; default: the configured default; "all" only with list')
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("status", help="print unconfigured, disabled or enabled with context names; reads no memory")
+    commands.add_parser(
+        "check", help="validate a proposed configuration file before it replaces the active one; writes nothing",
+    ).add_argument("candidate")
     commands.add_parser("list", help="list allowed entry names, not content")
     read = commands.add_parser("read", help="read one allowed entry; control characters are escaped")
     read.add_argument("entry")
@@ -372,6 +413,9 @@ def main(argv=None):
     ).add_argument("entry")
     args = parser.parse_args(argv)
     try:
+        if args.command == "check":
+            print(json.dumps(dict(status(check_candidate(args.project, args.candidate)), valid=True)))
+            return 0
         project, config = load_config(args.project)
         if args.command == "status":
             print(json.dumps(status(config)))
@@ -381,10 +425,18 @@ def main(argv=None):
         if not config["enabled"]:
             raise MemoryAccessError("project memory is disabled for this project")
         names = select_contexts(config, args.context)
+        if args.command == "list" and args.context == "all":
+            # Report every context: none is skipped silently or replaced by another.
+            available, unavailable = {}, {}
+            for name in names:
+                try:
+                    available[name] = list_context(project, config["contexts"][name])
+                except MemoryAccessError as error:
+                    unavailable[name] = str(error)
+            print(json.dumps({"available": available, "unavailable": unavailable}, ensure_ascii=True))
+            return 0 if available else 2
         if args.command == "list":
-            listed = {name: list_context(project, config["contexts"][name]) for name in names}
-            out = listed if args.context == "all" else listed[names[0]]
-            print(json.dumps(out, ensure_ascii=True))
+            print(json.dumps(list_context(project, config["contexts"][names[0]]), ensure_ascii=True))
             return 0
         if args.context == "all":
             raise MemoryAccessError("select one context for this command")
@@ -392,6 +444,11 @@ def main(argv=None):
         root = resolve_root(project, context["root"])
         entry = str(entry_path(args.entry))
         if args.command == "absent":
+            # Exclusions win before any filesystem check, so existence of an
+            # excluded path is never revealed. Owner approval of the target is
+            # the agent's responsibility; the helper cannot verify it.
+            if excluded(context, entry_path(entry).parts):
+                raise MemoryAccessError("entry is excluded")
             check_absent(root, entry)
             print("absent")
             return 0

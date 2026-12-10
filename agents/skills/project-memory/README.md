@@ -23,6 +23,8 @@ To configure by hand:
 3. Set the roots, files, directories and exclusions.
 4. Verify: `git check-ignore -v memory.config.local.json` prints the rule, `python3 <skill-dir>/scripts/memory.py --project <project-root> status` prints `enabled`, and `list` prints the entries.
 
+To change an existing configuration, write the proposal to a separate file first and validate it with `check <file>` (see [Use](#use)). Replace the active file only when `check` succeeds; a failed check leaves the current configuration in place.
+
 ### Version 2: named contexts
 
 ```json
@@ -62,13 +64,9 @@ An empty configuration authorizes no reads. The owner controls configuration; an
 
 ### Directory discovery
 
-`list` walks each authorized directory using file metadata only; it never opens a file. A file is listed when it is:
+Eligibility, depth, size and discovery bounds are defined once, in the [protocol](references/protocol.md#directory-scopes); the helper enforces them. Ineligible files are skipped silently by `list`; `read` and `hash` apply the same rules to the requested path without walking the directory.
 
-- a regular Markdown file with a single link (no symlinks, hard links, FIFOs or devices), at most 128 KiB;
-- at most 8 path components below the authorized directory;
-- not hidden, not inside a hidden or symlinked directory, not `.local.md`, not excluded, and with a safe name.
-
-Ineligible files are skipped. An authorized directory that is missing, a file or a symlink authorizes nothing. Discovery stops with an error, rather than truncating, after examining 10,000 directory items or finding more than 1,000 files: narrow the directories. `read` and `hash` apply the same rules to the requested path without walking the directory.
+`list` fails with `directory discovery limit exceeded; narrow the authorized directories` when a context's directories hold more than 10,000 items or 1,000 eligible files, and with `authorized directory is not readable` when a subdirectory cannot be listed. It never truncates. Fix it in the config: authorize smaller directories, or add `exclude` entries for irrelevant, unreadable or oversized subtrees, such as attachments or archives. Excluded subtrees are not walked.
 
 ### Configuration-file protection and its limits
 
@@ -78,7 +76,7 @@ In a Git checkout the helper refuses a config that is tracked or not ignored (`g
 
 The helper never falls back to the main checkout. Choose one option per project.
 
-**Shared configuration source** (no per-worktree copy): when every `root` is absolute, the owner may approve the main checkout's config as the configuration source for that project's worktrees, for example in a standing instruction. The agent then passes the main checkout as `--project` explicitly while working in the worktree. The worktree and the configuration source stay distinct; the agent never searches for the source.
+**Shared configuration source** (no per-worktree copy): when every `root` is absolute, or the config is disabled (it then has no roots), the owner may approve the main checkout's config as the configuration source for that project's worktrees, for example in a standing instruction. The agent then passes the main checkout as `--project` explicitly while working in the worktree. The worktree and the configuration source stay distinct; the agent never searches for the source.
 
 **Per-worktree config**:
 
@@ -102,15 +100,16 @@ Invoke an operation explicitly, for example `project-memory checkpoint`, `projec
 The helper takes `--project <root>` and, optionally, `--context <name>` before the command. Without `--context` it uses the default context; `--context all` works only with `list`.
 
 - `status`: prints `{"state": "unconfigured"}`, `{"state": "disabled"}` or `{"state": "enabled", "version", "default", "contexts"}`. Validates the config, reads no memory and prints no paths.
-- `list`: prints allowed entry names as JSON: exact entries, then discovered files. With `--context all`, an object keyed by context name.
+- `check <file>`: validates a proposed configuration file with the same schema, root and Git exclusion checks as normal use, before it replaces `memory.config.local.json`. Prints the proposed status plus `"valid": true`. Reads no memory and writes nothing. Errors name the failing context, never a path.
+- `list`: prints allowed entry names as JSON: exact entries, then discovered files. With `--context all`, prints `{"available": {context: entries}, "unavailable": {context: error}}`; it exits 0 when at least one context is available and 2 when none is. Every configured context appears in one of the two.
 - `read <entry> --json`: prints `{"entry", "sha256", "content"}`. `content` is the exact file text, JSON-escaped (ASCII only, so terminal-safe); `sha256` is computed from the same raw bytes. Use this for anything that may lead to a proposal.
 - `read <entry>`: prints one allowed file for display. Terminal control characters (C0/C1, DEL, a CR outside CRLF) are shown as `\xNN` and bidirectional controls as `\uXXXX` escapes, so this output may differ from the raw bytes; do not hash it.
 - `hash <entry>`: prints the SHA-256 of the raw bytes, or `absent` when an allowlisted entry does not exist. Never prints content.
-- `absent <entry>`: prints `absent` if an owner-authorized new target does not exist, otherwise fails. Needs no read authorization and reads no content; path rules still apply.
+- `absent <entry>`: prints `absent` if an owner-authorized new target does not exist, otherwise fails. Needs no read authorization and reads no content; path rules still apply. An excluded target fails with `entry is excluded` before any filesystem check. The helper cannot verify that the owner authorized the target; that is the agent's responsibility.
 
 Files are limited to 128 KiB.
 
-It does not write memory, search broadly, make network calls, parse note instructions or contact a model API. Its only Git use is the read-only `check-ignore` above. Errors are one specific line, such as `project memory is disabled for this project`, `unknown memory context`, `entry is excluded` or `configuration is not valid JSON: ... at line 3, column 5`, without paths or tracebacks.
+It does not write memory or configuration, search broadly, make network calls, parse note instructions or contact a model API. Its only Git use is the read-only `check-ignore` above. Errors are one specific line, such as `project memory is disabled for this project`, `unknown memory context`, `entry is excluded` or `configuration is not valid JSON: ... at line 3, column 5`, without paths or tracebacks.
 
 Proposal preconditions (`sha256`, `blob`, `commit` or `absent`) and how to recheck them before applying are in the [protocol](references/protocol.md#proposals-approval-and-persistence).
 
@@ -124,9 +123,9 @@ python3 -m unittest discover -s tests -v
 
 Every helper run uses a temporary `HOME` and global Git config, no system config and no inherited `GIT_*` variables. Non-Git tests ignore the config through that temporary global excludes file, so a `TMPDIR` inside another Git checkout does not change results; `OuterRepositoryTests` checks this. In that case the one test needing a Git-free location is skipped.
 
-`ContextTests` covers version 2: status, disabled and invalid configurations, version 1 compatibility, default and named contexts without fallback, isolation, directory discovery, exclusions, boundaries and bounds.
+`ContextTests` covers version 2, `check`, version errors and exclusions in absence checks: status, disabled and invalid configurations, version 1 compatibility, default and named contexts without fallback, isolation, directory discovery, exclusions, boundaries and bounds.
 
-The tests cover what the helper enforces. The first-use dialogue, configuration proposals, owner approval, context selection from a request and per-context proposals are agent behaviour defined in SKILL.md; no test runs an agent.
+The tests cover what the helper enforces. The first-use dialogue, choosing the project root, writing an approved configuration, reporting partial multi-context results, configuration proposals, owner approval, context selection from a request and per-context proposals are agent behaviour defined in SKILL.md; no test runs an agent.
 
 `MemoryTests.test_checkpoint_restore_workflow` in `tests/test_memory.py` simulates agents as separate helper processes and the owner's apply step as test code. It does not run any model or agent client.
 

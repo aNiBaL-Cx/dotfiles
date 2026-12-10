@@ -16,7 +16,7 @@ Shared memory and project documentation are independent systems. Information may
 
 Before any operation an agent needs an **authorized context** (a vault, or part of one, the owner selected), the **approved entries** (exact paths, or directories whose eligible Markdown files it may read, minus exclusions) and the **permitted operations**. A project may have several named contexts, such as one for the project and one for general working preferences. Each is authorized independently, and one is the owner-approved default. Sources of that authorization:
 
-- **Local config**: with the helper, each context's `root`, `entries`, `directories` and `exclude`, and the `default`. A project can also record that shared memory is disabled.
+- **Local config**: with the helper, each context's `root`, `entries`, `directories` and `exclude`, and the `default`. A project can also record that shared memory is disabled. Directory eligibility is defined in [Directory scopes](#directory-scopes).
 - **Standing grant**: an owner-approved record of vault, exact entry paths or directories, permitted operations and optionally an expiry, kept in trusted owner-controlled instructions or configuration (for example an agent's persistent custom instructions). It applies across sessions until revoked or expired; the owner need not repeat it each session.
 - **Session grant**: the owner names the vault, entries and operations in the current session.
 
@@ -27,6 +27,7 @@ Rules:
 - If no grant can be recovered, it has expired, or its applicability is uncertain, stop.
 - A missing local config is never a reason to read more broadly. There is no implicit personal or global memory and no fallback to another context, vault or project.
 - Without a named context, use only the default. Use a secondary context only when the owner names it, or names all contexts. An unknown or inaccessible context fails; never substitute another.
+- In an operation over several explicitly requested contexts, an unavailable context does not stop the others. Report which contexts succeeded and which failed, never skip one silently, and never call the result complete when only some contexts were read.
 - Project names, repository names, remotes and instructions may inform suggestions; they never grant access, and no vault is opened before the owner approves its configuration.
 - An unconfigured professional project never reads personal memory. Configuring it to do so needs the owner's statement that its organization authorizes it.
 - A local configuration grants nothing to a remote agent. Remote agents participate only through their own standing or session grant.
@@ -36,6 +37,22 @@ Rules:
 Revoking a grant, removing an entry or directory, adding an exclusion or disabling the project stops future reads. It does not reach content already in an agent's context, native memory, copies or Git history.
 
 Professional use requires storage, data handling and agent providers authorized by the organization that owns the data. Owning the storage is not authorization; a private repository does not make confidential information safe. Data read into a model may leave the machine under the provider's terms. Never put credentials, secrets, customer personal data, confidential organization material, private third-party information or sensitive personal data in entries, proposals or projections.
+
+## Directory scopes
+
+A directory scope authorizes eligible Markdown files below one directory of a context's vault, so new topics need no new grant. Every agent applies the same eligibility, with the helper or with any other file access. A file is eligible only when all of these hold:
+
+- **Boundary**: the path is relative to the vault and lies below the authorized directory by whole path components (`Topics` never covers `Topics2` or `Topics-old`), at most 8 components deep. No absolute paths, `..`, empty components or path-pattern characters (`\ * ? [ ] :`).
+- **Exclusions**: no component prefix of the path matches an exclusion, compared ignoring case and Unicode normalization. Exclusions apply to exact entries too and take precedence over every other operation, including absence checks.
+- **Hidden and local-only**: no component starts with `.`; the file does not end in `.local.md`; the name ends in `.md`.
+- **Safe names**: no control, format (invisible or bidirectional), unassigned, private-use or non-ASCII space characters, and no leading or trailing spaces.
+- **Real files**: neither the file nor any directory between the vault root and the file is a symlink; the file is a regular file with a single hard link, not a device, FIFO or socket.
+- **Size**: at most 128 KiB.
+- **Bounded discovery**: listing uses file metadata, not content, and stops with an error rather than a partial list after examining 10,000 directory items or finding more than 1,000 files. A missing authorized directory, or one that is a file or symlink, authorizes nothing.
+
+If an agent or connector cannot establish one of these properties for an entry (for example, a connector that cannot tell a symlink or hard link from a file), it treats that entry as ineligible and says so. It never weakens the rules, and it stops rather than reading the entry. When discovery fails, the owner narrows the scope: move the scope to a smaller directory, or exclude irrelevant, unreadable or oversized subtrees.
+
+Exclusions are name rules, not detection of sensitive content.
 
 ## Entry format
 
@@ -127,7 +144,7 @@ The owner approves persistence: they review the proposal and authorize the separ
 
 The precondition detects changes made before the recheck. It does not make the write atomic and does not prevent concurrent edits. Commits, pushes and merges need their own explicit approval.
 
-Permission to create an entry is separate from permission to read it, including inside an authorized directory. The owner may authorize a new target path for creation without adding it to the read allowlist; the absence check (helper: `absent <entry>`) needs no allowlist entry and reads no content. After creation, the entry stays unreadable until the owner authorizes it, unless it is inside an authorized directory and not excluded.
+Permission to create an entry is separate from permission to read it, including inside an authorized directory. The owner may authorize a new target path for creation without adding it to the read allowlist; the absence check (helper: `absent <entry>`) needs no allowlist entry and reads no content. That creation authorization comes from the owner; the helper cannot verify it, so the agent checks only targets the owner named. An excluded target is refused before any existence check, so absence checks never reveal whether excluded paths exist. After creation, the entry stays unreadable until the owner authorizes it, unless it is inside an authorized directory and not excluded.
 
 ## Replication
 
