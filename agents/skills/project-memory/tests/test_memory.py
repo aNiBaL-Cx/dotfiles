@@ -388,6 +388,244 @@ class MemoryTests(unittest.TestCase):
         self.assertEqual(shown, "safe \\u202egnp.exe and \\u2066x\\u2069 \\u200f\n")
         self.assertEqual(json.loads(self.run_memory("read", "Approved.md", "--json").stdout)["content"], raw)
 
+
+class ContextTests(unittest.TestCase):
+    """Version 2: status, disabled state, named contexts and directory scopes."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.base = Path(self.temp.name)
+        self.project = self.base / "project"
+        self.project.mkdir()
+        self.config = self.project / CONFIG
+        self.env = isolated_env(self.base / "home", ignore_config=True)
+        self.work = self.base / "work-memory"
+        self.general = self.base / "general-memory"
+        for root, text in ((self.work, "work"), (self.general, "general")):
+            (root / "Topics" / "Private").mkdir(parents=True)
+            (root / "Profile.md").write_text(text + " profile", encoding="utf-8")
+            (root / "Topics" / "Alpha.md").write_text(text + " alpha", encoding="utf-8")
+            (root / "Topics" / "Private" / "Secret.md").write_text(text + " secret", encoding="utf-8")
+        self.contexts = {
+            "project": {"root": str(self.work), "entries": ["Profile.md"], "directories": ["Topics"],
+                        "exclude": ["Topics/Private"]},
+            "general": {"root": str(self.general), "entries": ["Profile.md"]},
+        }
+        self.write()
+
+    def write(self, enabled=True, default="project", contexts=None, **extra):
+        value = {"version": 2, "enabled": enabled, "default": default,
+                 "contexts": self.contexts if contexts is None else contexts}
+        value.update(extra)
+        self.config.write_text(json.dumps(value), encoding="utf-8")
+
+    def run_memory(self, *args, context=None):
+        prefix = ["--context", context] if context else []
+        return subprocess.run(
+            [sys.executable, str(SCRIPT), "--project", str(self.project), *prefix, *args],
+            text=True, capture_output=True, timeout=30, env=self.env)
+
+    def ok(self, *args, context=None):
+        result = self.run_memory(*args, context=context)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout
+
+    def denied(self, *args, context=None):
+        result = self.run_memory(*args, context=context)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, "")
+        self.assertNotIn(str(self.base), result.stderr)
+        return result.stderr
+
+    def listed(self, context=None):
+        return json.loads(self.ok("list", context=context))
+
+    def test_missing_configuration(self):
+        self.config.unlink()
+        self.assertEqual(json.loads(self.ok("status")), {"state": "unconfigured"})
+        self.assertIn("no memory.config.local.json", self.denied("list"))
+        self.assertIn("no memory.config.local.json", self.denied("absent", "New.md"))
+
+    def test_disabled_configuration(self):
+        for config in ({"version": 2, "enabled": False},
+                       {"version": 2, "enabled": False, "default": "project", "contexts": self.contexts}):
+            with self.subTest(config=sorted(config)):
+                self.config.write_text(json.dumps(config), encoding="utf-8")
+                self.assertEqual(json.loads(self.ok("status")), {"state": "disabled"})
+                for args in (("list",), ("read", "Profile.md"), ("hash", "Profile.md"), ("absent", "New.md")):
+                    self.assertIn("disabled", self.denied(*args))
+        # Status reads no memory: it succeeds even when every root is gone.
+        shutil.rmtree(self.work)
+        shutil.rmtree(self.general)
+        self.write()
+        self.assertEqual(json.loads(self.ok("status"))["contexts"], ["general", "project"])
+
+    def test_invalid_version_2_fails_closed(self):
+        good = {"root": str(self.work)}
+        cases = [
+            {"version": 2, "enabled": "yes", "default": "project", "contexts": {"project": good}},
+            {"version": 2, "enabled": True, "contexts": {"project": good}},
+            {"version": 2, "enabled": True, "default": "project", "contexts": {}},
+            {"version": 2, "enabled": True, "default": "other", "contexts": {"project": good}},
+            {"version": 2, "enabled": True, "default": "all", "contexts": {"all": good}},
+            {"version": 2, "enabled": True, "default": "Pro", "contexts": {"Pro": good}},
+            {"version": 2, "enabled": True, "default": "project", "contexts": {"project": good}, "root": "x"},
+            {"version": 2, "enabled": False, "default": "project"},
+            {"version": 2, "enabled": True, "default": "project", "contexts": {"project": {"entries": []}}},
+            {"version": 2, "enabled": True, "default": "project", "contexts": {"project": dict(good, extra=1)}},
+            {"version": 2, "enabled": True, "default": "project", "contexts": {"project": dict(good, root="~/m")}},
+            {"version": 3, "enabled": True, "default": "project", "contexts": {"project": good}},
+        ]
+        for bad in ("/abs", "../up", "a/../b", ".hidden", "Topics/", "", "Top*", "a‮b"):
+            for field in ("directories", "exclude"):
+                cases.append({"version": 2, "enabled": True, "default": "project",
+                              "contexts": {"project": dict(good, **{field: [bad]})}})
+        cases.append({"version": 2, "enabled": True, "default": "project",
+                      "contexts": {"project": dict(good, directories=["Topics", "Topics"])}})
+        for config in cases:
+            with self.subTest(config=config):
+                self.config.write_text(json.dumps(config), encoding="utf-8")
+                self.denied("status")
+                self.denied("list")
+
+    def test_version_1_unchanged(self):
+        self.config.write_text(json.dumps({"version": 1, "root": str(self.work), "entries": ["Profile.md"]}),
+                               encoding="utf-8")
+        self.assertEqual(json.loads(self.ok("status")),
+                         {"state": "enabled", "version": 1, "default": "default", "contexts": ["default"]})
+        self.assertEqual(self.listed(), ["Profile.md"])
+        self.assertEqual(self.listed("default"), ["Profile.md"])
+        self.assertEqual(self.listed("all"), {"default": ["Profile.md"]})
+        # Exact files only: no directory authorization in version 1.
+        self.assertIn("not allowlisted", self.denied("read", "Topics/Alpha.md"))
+        self.config.write_text(json.dumps({"version": 1, "root": str(self.work), "entries": [],
+                                           "directories": ["Topics"]}), encoding="utf-8")
+        self.denied("list")
+
+    def test_default_and_selected_contexts(self):
+        self.assertEqual(self.listed(), ["Profile.md", "Topics/Alpha.md"])
+        self.assertEqual(self.ok("read", "Profile.md"), "work profile")
+        self.assertEqual(self.listed("general"), ["Profile.md"])
+        self.assertEqual(self.ok("read", "Profile.md", context="general"), "general profile")
+        self.assertEqual(self.listed("all"), {"general": ["Profile.md"],
+                                              "project": ["Profile.md", "Topics/Alpha.md"]})
+        self.assertIn("one context", self.denied("read", "Profile.md", context="all"))
+
+    def test_unknown_context_has_no_fallback(self):
+        for name in ("nope", "Project", "default", ""):
+            with self.subTest(name=name):
+                self.assertIn("unknown memory context", self.denied("read", "Profile.md", context=name or "x y"))
+
+    def test_inaccessible_context_has_no_fallback(self):
+        shutil.rmtree(self.general)
+        self.assertEqual(self.ok("read", "Profile.md"), "work profile")
+        self.assertIn("memory root does not exist", self.denied("list", context="general"))
+        self.assertIn("memory root does not exist", self.denied("read", "Profile.md", context="general"))
+        self.assertIn("memory root does not exist", self.denied("list", context="all"))
+
+    def test_multi_context_isolation(self):
+        # Directory scopes are per context: general authorizes no directory.
+        self.assertIn("not allowlisted", self.denied("read", "Topics/Alpha.md", context="general"))
+        work = self.ok("hash", "Profile.md")
+        general = self.ok("hash", "Profile.md", context="general")
+        self.assertNotEqual(work, general)
+        self.assertEqual(general.strip(), hashlib.sha256(b"general profile").hexdigest())
+        self.assertEqual(self.ok("absent", "Topics/New.md", context="general"), "absent\n")
+        (self.general / "Topics" / "New.md").write_text("x", encoding="utf-8")
+        self.assertEqual(self.ok("absent", "Topics/New.md"), "absent\n")
+        self.assertIn("already exists", self.denied("absent", "Topics/New.md", context="general"))
+
+    def test_new_topics_need_no_config_change(self):
+        (self.work / "Topics" / "Deep" / "Er").mkdir(parents=True)
+        (self.work / "Topics" / "Deep" / "Er" / "Beta.md").write_text("beta", encoding="utf-8")
+        self.assertIn("Topics/Deep/Er/Beta.md", self.listed())
+        self.assertEqual(self.ok("read", "Topics/Deep/Er/Beta.md"), "beta")
+        self.assertEqual(self.ok("hash", "Topics/Missing.md"), "absent\n")
+        self.assertIn("entry does not exist", self.denied("read", "Topics/Missing.md"))
+
+    def test_exclusions(self):
+        self.assertNotIn("Topics/Private/Secret.md", self.listed())
+        for name in ("Topics/Private/Secret.md", "Topics/private/Secret.md", "Topics/PRIVATE/Secret.md",
+                     "Topics/Private/Sub/X.md"):
+            with self.subTest(name=name):
+                self.assertIn("excluded", self.denied("read", name))
+        # Exclusions also apply to exact entries.
+        self.contexts["project"]["exclude"] = ["Profile.md"]
+        self.write()
+        self.assertNotIn("Profile.md", self.listed())
+        self.assertIn("excluded", self.denied("read", "Profile.md"))
+        # Excluding the authorized directory itself authorizes nothing under it.
+        self.contexts["project"]["exclude"] = ["Topics"]
+        self.write()
+        self.assertEqual(self.listed(), ["Profile.md"])
+
+    def test_directory_boundaries(self):
+        topics = self.work / "Topics"
+        for sibling in ("Topics2", "Topics-old", "Topics.md", "Topic"):
+            (self.work / sibling).mkdir()
+            (self.work / sibling / "X.md").write_text("sibling", encoding="utf-8")
+        outside = self.base / "Outside.md"
+        outside.write_text("outside", encoding="utf-8")
+        (topics / "Link.md").symlink_to(outside)
+        (topics / "LinkDir").symlink_to(self.base, target_is_directory=True)
+        (topics / "Hard.md").write_text("hard", encoding="utf-8")
+        os.link(topics / "Hard.md", self.base / "hard-copy.md")
+        (topics / ".Hidden.md").write_text("hidden", encoding="utf-8")
+        (topics / ".hidden").mkdir()
+        (topics / ".hidden" / "X.md").write_text("hidden", encoding="utf-8")
+        (topics / "Notes.local.md").write_text("local", encoding="utf-8")
+        (topics / "Plain.txt").write_text("text", encoding="utf-8")
+        (topics / "Large.md").write_bytes(b"x" * (128 * 1024 + 1))
+        os.mkfifo(topics / "Pipe.md")
+        (topics / "Bad‮Name.md").write_text("bidi", encoding="utf-8")
+        self.assertEqual(self.listed(), ["Profile.md", "Topics/Alpha.md"])
+        for name in ("Topics2/X.md", "Topics-old/X.md", "Topic/X.md", "Topics/../Profile.md",
+                     "Topics/Link.md", "Topics/LinkDir/Outside.md", "Topics/Hard.md", "Topics/.Hidden.md",
+                     "Topics/.hidden/X.md", "Topics/Notes.local.md", "Topics/Large.md", "Topics/Pipe.md",
+                     "/abs/Topics/X.md", "Topics/Bad‮Name.md"):
+            with self.subTest(name=repr(name)):
+                stderr = self.denied("read", name)
+                self.assertNotIn("sibling", stderr)
+                self.assertNotIn("outside", stderr)
+        # A symlinked authorized directory authorizes nothing.
+        shutil.rmtree(topics)
+        topics.symlink_to(self.general / "Topics", target_is_directory=True)
+        self.assertEqual(self.listed(), ["Profile.md"])
+        self.denied("read", "Topics/Alpha.md")
+
+    def test_bounded_discovery(self):
+        deep = self.work / "Topics"
+        # At most 8 components below Topics: Edge.md is the 8th, Deep.md the 9th.
+        for level in range(8):
+            deep = deep / ("L%d" % level)
+        deep.mkdir(parents=True)
+        (deep / "Deep.md").write_text("deep", encoding="utf-8")
+        (deep.parent / "Edge.md").write_text("edge", encoding="utf-8")
+        edge = "Topics/" + "/".join("L%d" % i for i in range(7)) + "/Edge.md"
+        self.assertIn(edge, self.listed())
+        self.assertEqual(self.ok("read", edge), "edge")
+        too_deep = "Topics/" + "/".join("L%d" % i for i in range(8)) + "/Deep.md"
+        self.assertNotIn(too_deep, self.listed())
+        self.assertIn("not allowlisted", self.denied("read", too_deep))
+        many = self.work / "Topics" / "Many"
+        many.mkdir()
+        for i in range(1001):
+            (many / ("N%04d.md" % i)).write_text("", encoding="utf-8")
+        self.assertIn("discovery limit", self.denied("list"))
+        # Reading one entry needs no discovery.
+        self.assertEqual(self.ok("read", "Topics/Many/N0001.md"), "")
+
+    @unittest.skipIf(os.geteuid() == 0, "root reads files regardless of permissions")
+    def test_listing_reads_no_content(self):
+        locked = self.work / "Topics" / "Locked.md"
+        locked.write_text("locked", encoding="utf-8")
+        locked.chmod(0)
+        self.addCleanup(locked.chmod, 0o600)
+        self.assertIn("Topics/Locked.md", self.listed())
+        self.assertIn("not readable", self.denied("read", "Topics/Locked.md"))
+
+
 def git(*args, cwd, env):
     subprocess.run(["git", *args], cwd=cwd, env=env, check=True, capture_output=True, timeout=10)
 
@@ -484,6 +722,33 @@ class GitTests(unittest.TestCase):
         self.assertEqual(result.stdout, "")
         self.assertIn("git is required", result.stderr)
 
+    def test_version_2_worktree_and_git_protection(self):
+        vault = self.base / "vault"
+        (vault / "Topics").mkdir(parents=True)
+        (vault / "Topics" / "Note.md").write_text("shared", encoding="utf-8")
+        config = json.dumps({"version": 2, "enabled": True, "default": "shared",
+                             "contexts": {"shared": {"root": str(vault), "directories": ["Topics"]}}})
+        (self.main / "memory.config.local.json").write_text(config, encoding="utf-8")
+
+        def run(project, *args):
+            return subprocess.run([sys.executable, str(SCRIPT), "--project", str(project), *args],
+                                  text=True, capture_output=True, timeout=10, env=self.env)
+        # Even status fails closed while the config is not ignored.
+        self.assertIn("ignored by Git", run(self.main, "status").stderr)
+        self.exclude()
+        self.assertEqual(run(self.main, "read", "Topics/Note.md").stdout, "shared")
+        tree = self.base / "tree"
+        self.git("worktree", "add", "-q", str(tree))
+        # No fallback: the worktree is unconfigured until it has its own config,
+        # or the owner-approved main checkout is passed explicitly as --project.
+        self.assertEqual(json.loads(run(tree, "status").stdout), {"state": "unconfigured"})
+        self.assertEqual(run(tree, "list").stdout, "")
+        (tree / "memory.config.local.json").write_text(config, encoding="utf-8")
+        self.assertEqual(run(tree, "read", "Topics/Note.md").stdout, "shared")
+        self.git("add", "-f", "memory.config.local.json", cwd=tree)
+        self.assertIn("untracked", run(tree, "status").stderr)
+
+
 @unittest.skipUnless(shutil.which("git"), "git not installed")
 class OuterRepositoryTests(unittest.TestCase):
     def test_suite_passes_with_tmpdir_inside_a_git_checkout(self):
@@ -493,7 +758,7 @@ class OuterRepositoryTests(unittest.TestCase):
             tmp = Path(outer) / "tmp"
             tmp.mkdir()
             result = subprocess.run(
-                [sys.executable, "-m", "unittest", "test_memory.MemoryTests", "test_memory.GitTests"],
+                [sys.executable, "-m", "unittest", "test_memory.MemoryTests", "test_memory.ContextTests", "test_memory.GitTests"],
                 cwd=Path(__file__).resolve().parent, env=dict(os.environ, TMPDIR=str(tmp)),
                 text=True, capture_output=True, timeout=300)
             self.assertEqual(result.returncode, 0, result.stderr[-3000:])

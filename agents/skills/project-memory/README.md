@@ -14,19 +14,61 @@ Requires Python 3.9+ on macOS or Linux, with no external packages. Other version
 
 ## Configure each project separately
 
-1. Exclude the filename from Git first: add `memory.config.local.json` to the project's `.gitignore` or `.git/info/exclude`. Do this before creating the file.
-2. At the project root, copy [examples/memory.config.example.json](examples/memory.config.example.json) to `memory.config.local.json`.
-3. Set `root` and the exact allowed Markdown `entries`.
-4. Verify: `git check-ignore -v memory.config.local.json` prints the rule, and `python3 <skill-dir>/scripts/memory.py --project <project-root> list` prints the entries.
+The easiest path is to invoke the skill, for example `project-memory restore`, in an unconfigured project. The agent explains that no configuration exists and offers to configure or disable shared memory. It asks you for contexts and scopes, shows the proposed file, checks the Git exclusion and writes only after your approval. It reads no vault before then. See [SKILL.md](SKILL.md#first-use).
 
-Fields:
+To configure by hand:
+
+1. Exclude the filename from Git first: add `memory.config.local.json` to the project's `.gitignore` or `.git/info/exclude`. Do this before creating the file.
+2. At the project root, copy an example to `memory.config.local.json`: [version 2 with named contexts](examples/memory.config.v2.example.json), [version 1 with exact files](examples/memory.config.example.json) or [disabled](examples/memory.config.disabled.example.json).
+3. Set the roots, files, directories and exclusions.
+4. Verify: `git check-ignore -v memory.config.local.json` prints the rule, `python3 <skill-dir>/scripts/memory.py --project <project-root> status` prints `enabled`, and `list` prints the entries.
+
+### Version 2: named contexts
+
+```json
+{
+  "version": 2,
+  "enabled": true,
+  "default": "project",
+  "contexts": {
+    "project": {"root": "notes/memory", "entries": ["Preferences.md"], "directories": ["Topics"], "exclude": ["Topics/Drafts"]},
+    "general": {"root": "/example/general-memory", "entries": ["Profile.md"]}
+  }
+}
+```
+
+- `enabled`: `false` turns shared memory off for this project; the agent stops offering configuration. `default` and `contexts` may then be omitted, or kept for re-enabling.
+- `default`: the context used when none is named. Others are used only when named; `all` selects every context.
+- Context names: lowercase letters, digits, `-` and `_`, up to 32 characters, never `all`.
+- Each context has `root` and optional `entries`, `directories` and `exclude`. A missing list means none.
+- Every context is validated when the config loads; a context's root is resolved only when that context is selected. A missing secondary root does not affect the default, and selecting it fails without fallback.
+
+### Version 1: one context
+
+```json
+{"version": 1, "root": "notes/memory", "entries": ["Preferences.md", "Workflows/Development.md"]}
+```
+
+Works unchanged as a single context named `default`, with exact files only. Nothing is migrated automatically. To convert, the agent proposes a version 2 file with the same root and entries as the default context and no directories, and writes it only after approval.
+
+### Fields
 
 - `root` is a path relative to the project root or an absolute path. External roots outside the project and a deliberately configured symlink root (for example to a separately mounted vault) are allowed. Hidden directories are not allowed as roots, unless the hidden folder also contains the project. Descendants must not be symlinks. `$` and spaces are literal: no environment variable or tilde expansion; a leading `~` is rejected.
-- `entries` is an exact allowlist of relative Markdown filenames, not directories or glob patterns. Hidden, `.local.md`, control, invisible and bidirectional characters are rejected. A missing file can appear in the list, but cannot be read. An empty list authorizes no reads.
+- `entries` is an exact list of relative Markdown filenames. Hidden, `.local.md`, control, invisible and bidirectional characters are rejected. A missing file can appear in the list, but cannot be read.
+- `directories` (version 2) authorizes Markdown files below each relative directory, so new topics become available without editing the config. Matching is by whole path components: `Topics` never authorizes `Topics2` or `Topics-old`.
+- `exclude` (version 2) removes a file or a directory and everything below it, from exact entries and directories alike. Matching ignores case and Unicode normalization, so `Topics/private/X.md` cannot bypass `Topics/Private` on a case-insensitive filesystem. Exclusions are filename rules, not detection of sensitive content.
 
-Exact allowlists suit a small collection of curated notes, such as a few dozen. For hundreds of memories, consolidate them into fewer notes; there are no globs, recursive discovery or indexing.
+An empty configuration authorizes no reads. The owner controls configuration; an agent proposes changes and writes them only with approval. A committed template is not an active config. There is no shared or global memory fallback.
 
-The owner controls configuration; an agent must not create it or extend it just to satisfy a request. A committed template is not an active config. There is no shared or global memory fallback.
+### Directory discovery
+
+`list` walks each authorized directory using file metadata only; it never opens a file. A file is listed when it is:
+
+- a regular Markdown file with a single link (no symlinks, hard links, FIFOs or devices), at most 128 KiB;
+- at most 8 path components below the authorized directory;
+- not hidden, not inside a hidden or symlinked directory, not `.local.md`, not excluded, and with a safe name.
+
+Ineligible files are skipped. An authorized directory that is missing, a file or a symlink authorizes nothing. Discovery stops with an error, rather than truncating, after examining 10,000 directory items or finding more than 1,000 files: narrow the directories. `read` and `hash` apply the same rules to the requested path without walking the directory.
 
 ### Configuration-file protection and its limits
 
@@ -36,14 +78,14 @@ In a Git checkout the helper refuses a config that is tracked or not ignored (`g
 
 The helper never falls back to the main checkout. Choose one option per project.
 
-**Shared configuration source** (no per-worktree copy): when `root` is absolute, the owner may approve the main checkout's config as the configuration source for that project's worktrees, for example in a standing instruction. The agent then passes the main checkout as `--project` explicitly while working in the worktree. The worktree and the configuration source stay distinct; the agent never searches for the source.
+**Shared configuration source** (no per-worktree copy): when every `root` is absolute, the owner may approve the main checkout's config as the configuration source for that project's worktrees, for example in a standing instruction. The agent then passes the main checkout as `--project` explicitly while working in the worktree. The worktree and the configuration source stay distinct; the agent never searches for the source.
 
 **Per-worktree config**:
 
 1. Confirm the exclusion applies in the new worktree: `git -C <worktree> check-ignore -v memory.config.local.json`. `.git/info/exclude` is shared by all worktrees of a repository; a `.gitignore` rule applies only on branches that contain it.
 2. Copy the config: `cp <main-checkout>/memory.config.local.json <worktree>/`.
 3. Check `root`. A relative root resolves against the worktree, so it points at that worktree's copy of the notes. To share one external vault, use the same absolute path in each config.
-4. Run `list` with `--project <worktree>` to verify.
+4. Run `status` and `list` with `--project <worktree>` to verify. Without a config, the worktree reports `unconfigured`; it never inherits the main checkout's.
 
 ## Isolation
 
@@ -55,17 +97,20 @@ Authorization, privacy and professional use are defined once, in the [protocol](
 
 ## Use
 
-Invoke an operation explicitly, for example `project-memory checkpoint` or `project-memory restore`; these are conceptual requests, not verified client syntax. Nothing runs at session start or end. The helper:
+Invoke an operation explicitly, for example `project-memory checkpoint`, `project-memory restore general` or `project-memory restore all`; these are conceptual requests, not verified client syntax. Nothing runs at session start or end. A checkpoint across several contexts produces one proposal per context with an explicit destination. Reading several contexts never authorizes copying between them.
 
-- `list`: prints allowed entry names as JSON.
+The helper takes `--project <root>` and, optionally, `--context <name>` before the command. Without `--context` it uses the default context; `--context all` works only with `list`.
+
+- `status`: prints `{"state": "unconfigured"}`, `{"state": "disabled"}` or `{"state": "enabled", "version", "default", "contexts"}`. Validates the config, reads no memory and prints no paths.
+- `list`: prints allowed entry names as JSON: exact entries, then discovered files. With `--context all`, an object keyed by context name.
 - `read <entry> --json`: prints `{"entry", "sha256", "content"}`. `content` is the exact file text, JSON-escaped (ASCII only, so terminal-safe); `sha256` is computed from the same raw bytes. Use this for anything that may lead to a proposal.
 - `read <entry>`: prints one allowed file for display. Terminal control characters (C0/C1, DEL, a CR outside CRLF) are shown as `\xNN` and bidirectional controls as `\uXXXX` escapes, so this output may differ from the raw bytes; do not hash it.
 - `hash <entry>`: prints the SHA-256 of the raw bytes, or `absent` when an allowlisted entry does not exist. Never prints content.
-- `absent <entry>`: prints `absent` if an owner-authorized new target does not exist, otherwise fails. Needs no allowlist entry and reads no content; path rules still apply.
+- `absent <entry>`: prints `absent` if an owner-authorized new target does not exist, otherwise fails. Needs no read authorization and reads no content; path rules still apply.
 
 Files are limited to 128 KiB.
 
-It does not write memory, search broadly, make network calls, parse note instructions or contact a model API. Its only Git use is the read-only `check-ignore` above. Errors are one specific line, such as `no memory.config.local.json in the project root` or `configuration is not valid JSON: ... at line 3, column 5`, without paths or tracebacks.
+It does not write memory, search broadly, make network calls, parse note instructions or contact a model API. Its only Git use is the read-only `check-ignore` above. Errors are one specific line, such as `project memory is disabled for this project`, `unknown memory context`, `entry is excluded` or `configuration is not valid JSON: ... at line 3, column 5`, without paths or tracebacks.
 
 Proposal preconditions (`sha256`, `blob`, `commit` or `absent`) and how to recheck them before applying are in the [protocol](references/protocol.md#proposals-approval-and-persistence).
 
@@ -79,11 +124,16 @@ python3 -m unittest discover -s tests -v
 
 Every helper run uses a temporary `HOME` and global Git config, no system config and no inherited `GIT_*` variables. Non-Git tests ignore the config through that temporary global excludes file, so a `TMPDIR` inside another Git checkout does not change results; `OuterRepositoryTests` checks this. In that case the one test needing a Git-free location is skipped.
 
+`ContextTests` covers version 2: status, disabled and invalid configurations, version 1 compatibility, default and named contexts without fallback, isolation, directory discovery, exclusions, boundaries and bounds.
+
+The tests cover what the helper enforces. The first-use dialogue, configuration proposals, owner approval, context selection from a request and per-context proposals are agent behaviour defined in SKILL.md; no test runs an agent.
+
 `MemoryTests.test_checkpoint_restore_workflow` in `tests/test_memory.py` simulates agents as separate helper processes and the owner's apply step as test code. It does not run any model or agent client.
 
 ## Limitations
 
 - A portable workflow plus a read-only guard, not an access-control system. Broader filesystem tools bypass it.
 - It assumes a trusted owner-provided config and a stable filesystem. `O_NOFOLLOW` guards only the final path component: an ancestor directory swapped for a symlink between the check and the open can redirect a read. There is no defence against such concurrent changes.
+- Directory scopes make every eligible note under a directory readable, including notes added later by anyone with write access to the vault. Use exclusions or exact entries where that is too broad.
 - It does not detect secrets in otherwise allowed notes. Do not use this general-purpose skill for sensitive personal data.
 - No provider-native memory is read or changed.

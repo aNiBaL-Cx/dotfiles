@@ -16,6 +16,12 @@ if sys.version_info < (3, 9) or os.name != "posix":
 CONFIG = "memory.config.local.json"
 REPO_ENV = {"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"}
 MAX_BYTES = 128 * 1024
+# Directory scopes: files at most MAX_DEPTH components below an authorized
+# directory; listing fails rather than truncating when a budget is exceeded.
+MAX_DEPTH = 8
+MAX_SCANNED = 10000
+MAX_LISTED = 1000
+CONTEXT_NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,31}\Z")
 # C0/C1 controls (escape sequences, bells, backspace), a CR not part of CRLF,
 # and bidirectional controls that reorder displayed text.
 TERMINAL_UNSAFE = re.compile(
@@ -76,18 +82,33 @@ def unsafe_char(c):
     return c != " " and unicodedata.category(c)[0] in "CZ"
 
 
-def entry_path(value):
+def safe_parts(value, message):
+    """Explicit relative path: no empty, hidden, traversal, padded or unsafe parts."""
     if not isinstance(value, str) or not value:
-        raise MemoryAccessError("entry must be a nonempty string")
+        raise MemoryAccessError(message)
     parts = value.split("/")
     if (
         any(not p or p.startswith(".") or p != p.strip() or any(unsafe_char(c) for c in p) for p in parts)
         or any(c in value for c in ("\\", "*", "?", "[", "]", ":"))
-        or not value.lower().endswith(".md")
-        or value.lower().endswith(".local.md")
     ):
-        raise MemoryAccessError("entry must be an explicit, non-hidden Markdown path")
-    return PurePosixPath(value)
+        raise MemoryAccessError(message)
+    return tuple(parts)
+
+
+def entry_path(value):
+    message = "entry must be an explicit, non-hidden Markdown path"
+    if not isinstance(value, str) or not value:
+        raise MemoryAccessError("entry must be a nonempty string")
+    parts = safe_parts(value, message)
+    if not value.lower().endswith(".md") or value.lower().endswith(".local.md"):
+        raise MemoryAccessError(message)
+    return PurePosixPath(*parts)
+
+
+def folded(parts):
+    # Exclusions match case- and normalization-insensitively, so a differently
+    # spelled request on a case-insensitive filesystem cannot slip past one.
+    return tuple(unicodedata.normalize("NFC", p).casefold() for p in parts)
 
 
 def require_git_ignored(project):
@@ -112,6 +133,8 @@ def require_git_ignored(project):
 
 
 def load_config(project):
+    """Return (project, config), config None when there is no configuration file.
+    Validates every field but does not touch any memory root."""
     # Specific, path-free messages for common setup failures.
     try:
         project = Path(project).resolve(strict=True)
@@ -122,7 +145,7 @@ def load_config(project):
     try:
         raw = read_bytes(project / CONFIG)
     except FileNotFoundError:
-        raise MemoryAccessError("no %s in the project root; see the skill README" % CONFIG) from None
+        return project, None
     except PermissionError:
         raise MemoryAccessError("configuration is not readable") from None
     require_git_ignored(project)
@@ -133,16 +156,70 @@ def load_config(project):
     except json.JSONDecodeError as error:
         raise MemoryAccessError("configuration is not valid JSON: %s at line %d, column %d"
                                 % (error.msg, error.lineno, error.colno)) from None
+    if isinstance(config, dict) and type(config.get("version")) is int and config["version"] == 2:
+        return project, parse_v2(config)
     if not isinstance(config, dict) or set(config) != {"version", "root", "entries"}:
         raise MemoryAccessError("configuration must have exactly the fields version, root and entries")
     if type(config["version"]) is not int or config["version"] != 1:
         raise MemoryAccessError("unsupported config version")
-    root_value = config["root"]
+    # Version 1: one context, exact files only, unchanged permissions.
+    context = parse_context({"root": config["root"], "entries": config["entries"]})
+    return project, {"version": 1, "enabled": True, "default": "default", "contexts": {"default": context}}
+
+
+def parse_v2(config):
+    enabled = config.get("enabled")
+    if type(enabled) is not bool:
+        raise MemoryAccessError("enabled must be true or false")
+    fields = {"version", "enabled", "default", "contexts"}
+    keys = set(config)
+    # A disabled configuration may omit default and contexts, or keep both.
+    if not keys <= fields or (enabled and keys != fields) or (("default" in keys) != ("contexts" in keys)):
+        raise MemoryAccessError("version 2 configuration has the fields version, enabled, default and contexts")
+    if "contexts" not in config:
+        return {"version": 2, "enabled": False, "default": None, "contexts": {}}
+    raw = config["contexts"]
+    if not isinstance(raw, dict) or not raw:
+        raise MemoryAccessError("contexts must be a nonempty object")
+    contexts = {}
+    for name, value in raw.items():
+        if name == "all" or not CONTEXT_NAME.match(name):
+            raise MemoryAccessError('context names use lowercase letters, digits, "-" and "_", and cannot be "all"')
+        contexts[name] = parse_context(value)
+    if not isinstance(config["default"], str) or config["default"] not in contexts:
+        raise MemoryAccessError("default must name a configured context")
+    return {"version": 2, "enabled": enabled, "default": config["default"], "contexts": contexts}
+
+
+def unique(values, convert, field, item):
+    if not isinstance(values, list):
+        raise MemoryAccessError(field + " must be a list")
+    result = [convert(value) for value in values]
+    if len(set(result)) != len(result):
+        raise MemoryAccessError("duplicate " + item)
+    return result
+
+
+def parse_context(value):
+    if not isinstance(value, dict) or "root" not in value or not set(value) <= {"root", "entries", "directories", "exclude"}:
+        raise MemoryAccessError("a context has a root and optional entries, directories and exclude")
+    root_value = value["root"]
     # "$" is literal: no environment or tilde expansion.
     if not isinstance(root_value, str) or not root_value.strip() or root_value.startswith("~"):
         raise MemoryAccessError("root must be an explicit path")
     if hidden(PurePath(root_value).parts):
         raise MemoryAccessError("hidden root is not allowed")
+    paths = "directories and exclude must be explicit, non-hidden relative paths"
+    exclude = unique(value.get("exclude", []), lambda v: safe_parts(v, paths), "exclude", "exclusion")
+    return {
+        "root": root_value,
+        "entries": unique(value.get("entries", []), lambda v: str(entry_path(v)), "entries", "entry"),
+        "directories": unique(value.get("directories", []), lambda v: safe_parts(v, paths), "directories", "directory"),
+        "exclude": [folded(parts) for parts in exclude],
+    }
+
+
+def resolve_root(project, root_value):
     try:
         root = (project / root_value).resolve(strict=True)
     except FileNotFoundError:
@@ -153,12 +230,89 @@ def load_config(project):
     # ancestors shared with the project (a worktree in a hidden folder) are fine.
     if hidden(root.relative_to(os.path.commonpath([root, project])).parts):
         raise MemoryAccessError("hidden root is not allowed")
-    if not isinstance(config["entries"], list):
-        raise MemoryAccessError("entries must be a list")
-    entries = [str(entry_path(value)) for value in config["entries"]]
-    if len(set(entries)) != len(entries):
-        raise MemoryAccessError("duplicate entry")
-    return root, entries
+    return root
+
+
+def excluded(context, parts):
+    key = folded(parts)
+    return any(key[:len(ex)] == ex for ex in context["exclude"])
+
+
+def authorization(context, entry):
+    """'exact' or 'directory', or raise. Directory matches are whole components,
+    so Topics never authorizes Topics2 or Topics-old."""
+    parts = entry_path(entry).parts
+    if excluded(context, parts):
+        raise MemoryAccessError("entry is excluded")
+    if entry in context["entries"]:
+        return "exact"
+    for directory in context["directories"]:
+        n = len(directory)
+        if parts[:n] == directory and n < len(parts) <= n + MAX_DEPTH:
+            return "directory"
+    raise MemoryAccessError("entry is not allowlisted")
+
+
+def discover(root, context):
+    """Eligible Markdown files under the authorized directories, from metadata
+    only: no file content is read. Ineligible items are skipped silently."""
+    found, scanned = set(), 0
+    for directory in context["directories"]:
+        if excluded(context, directory):
+            continue
+        base = root
+        for part in directory:
+            base = base / part
+            try:
+                mode = base.lstat().st_mode
+            except FileNotFoundError:
+                break
+            if not stat.S_ISDIR(mode):  # symlinks and files authorize nothing
+                break
+        else:
+            stack = [(base, directory)]
+            while stack:
+                path, parts = stack.pop()
+                try:
+                    items = list(os.scandir(path))
+                except PermissionError:
+                    raise MemoryAccessError("authorized directory is not readable") from None
+                for item in items:
+                    scanned += 1
+                    if scanned > MAX_SCANNED:
+                        raise MemoryAccessError("directory discovery limit exceeded; narrow the authorized directories")
+                    child = parts + (item.name,)
+                    if item.name.startswith(".") or excluded(context, child):
+                        continue
+                    info = item.stat(follow_symlinks=False)
+                    if stat.S_ISDIR(info.st_mode):
+                        if len(child) - len(directory) < MAX_DEPTH:
+                            stack.append((Path(item.path), child))
+                    elif stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_size <= MAX_BYTES:
+                        try:
+                            found.add(str(entry_path("/".join(child))))
+                        except MemoryAccessError:
+                            continue
+                        if len(found) > MAX_LISTED:
+                            raise MemoryAccessError("directory discovery limit exceeded; narrow the authorized directories")
+    return found
+
+
+def list_context(project, context):
+    root = resolve_root(project, context["root"])
+    exact = [e for e in context["entries"] if not excluded(context, entry_path(e).parts)]
+    return exact + sorted(discover(root, context) - set(exact))
+
+
+def select_contexts(config, name):
+    """No fallback: unspecified means the default; 'all' means every configured context."""
+    if name is None:
+        return [config["default"]]
+    if name == "all":
+        return sorted(config["contexts"])
+    if name not in config["contexts"]:
+        raise MemoryAccessError("unknown memory context")
+    return [name]
 
 
 def resolve_entry(root, entry):
@@ -190,10 +344,21 @@ def check_absent(root, entry):
     raise MemoryAccessError("target already exists")
 
 
+def status(config):
+    if config is None:
+        return {"state": "unconfigured"}
+    if not config["enabled"]:
+        return {"state": "disabled"}
+    return {"state": "enabled", "version": config["version"], "default": config["default"],
+            "contexts": sorted(config["contexts"])}
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--project", required=True, help="explicit active project root")
+    parser.add_argument("--context", help='memory context; default: the configured default; "all" only with list')
     commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("status", help="print unconfigured, disabled or enabled with context names; reads no memory")
     commands.add_parser("list", help="list allowed entry names, not content")
     read = commands.add_parser("read", help="read one allowed entry; control characters are escaped")
     read.add_argument("entry")
@@ -207,17 +372,30 @@ def main(argv=None):
     ).add_argument("entry")
     args = parser.parse_args(argv)
     try:
-        root, entries = load_config(args.project)
-        if args.command == "list":
-            print(json.dumps(entries, ensure_ascii=True))
+        project, config = load_config(args.project)
+        if args.command == "status":
+            print(json.dumps(status(config)))
             return 0
+        if config is None:
+            raise MemoryAccessError("no %s in the project root; see the skill README" % CONFIG)
+        if not config["enabled"]:
+            raise MemoryAccessError("project memory is disabled for this project")
+        names = select_contexts(config, args.context)
+        if args.command == "list":
+            listed = {name: list_context(project, config["contexts"][name]) for name in names}
+            out = listed if args.context == "all" else listed[names[0]]
+            print(json.dumps(out, ensure_ascii=True))
+            return 0
+        if args.context == "all":
+            raise MemoryAccessError("select one context for this command")
+        context = config["contexts"][names[0]]
+        root = resolve_root(project, context["root"])
         entry = str(entry_path(args.entry))
         if args.command == "absent":
             check_absent(root, entry)
             print("absent")
             return 0
-        if entry not in entries:
-            raise MemoryAccessError("entry is not allowlisted")
+        authorization(context, entry)
         if args.command == "hash":
             try:
                 data = read_bytes(resolve_entry(root, entry))
