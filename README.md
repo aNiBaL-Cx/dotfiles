@@ -138,6 +138,14 @@ has are touched; `SKILLS_COPY_ADD=1 ./install.sh` also adds the ones it lacks.
 No skill is ever removed. Missing dirs, relative paths and dirs that resolve to
 `~/.claude/skills`, `~/.agents/skills` or `agents/skills` are skipped.
 
+The optional `project-memory` skill implements a
+provider-neutral [protocol](agents/skills/project-memory/references/protocol.md)
+for curated knowledge shared across agents: explicit checkpoint, restore and
+recall, proposal-only contributions, owner approval. It reads an explicit,
+Git-ignored per-project `memory.config.local.json` and an exact Markdown
+allowlist. It does not discover other vaults, write memory, synchronize or
+touch native agent memory. See [setup and limits](agents/skills/project-memory/README.md).
+
 Third-party skills are not copied here; install them from their own repos, which
 also keeps them updatable (`npx skills update -g`):
 
@@ -145,6 +153,49 @@ also keeps them updatable (`npx skills update -g`):
 # Obsidian syntax for agents: wikilinks, callouts, properties, Bases, Canvas
 npx skills add https://github.com/kepano/obsidian-skills -g -y \
   -s obsidian-markdown -s obsidian-bases -s json-canvas
+```
+
+## Global Git exclusions (opt-in)
+
+Shared rules live in `git/ignore`. Install or refresh them independently:
+
+```sh
+python3 git/install-ignore.py
+# Or include this step in the normal installer:
+INSTALL_GIT_IGNORE=1 ./install.sh
+```
+
+Requires Git and Python 3 on macOS/Linux. The normal installer does not
+change global exclusions unless explicitly requested. The helper uses an
+existing global `core.excludesFile` if configured, otherwise Git's default
+`$XDG_CONFIG_HOME/git/ignore` (normally `~/.config/git/ignore`). It does not
+write Git configuration, identities or credentials.
+
+The helper maintains a marked block at the top of the file and keeps local
+rules below it byte-for-byte, with local negations taking precedence. Exact
+rules already present locally are not duplicated. Add new shared patterns
+to `git/ignore`, then rerun the helper; edit the local file outside the marked
+block for machine-specific rules. To uninstall, remove just the marked block.
+No symlink to the public repository is created.
+
+The initial list is deliberately small: macOS metadata and explicitly local
+agent configuration. Do not add broad project-specific exclusions (such as
+all logs, dependencies or environment files) here without reviewing their
+impact. Global exclusions are convenience, not a security boundary: local
+repository configuration and ignore rules can override them, and tracked
+files or force-adds are unaffected. Keep sensitive project exclusions in the
+repository's own policy as appropriate.
+
+Relative paths, system-only exclusions settings, non-regular or linked
+target files, and malformed managed blocks require manual integration. The
+helper preserves ordinary file mode bits, not extended attributes or ACLs;
+do not run it concurrently with another editor. Conditional Git configuration
+and per-repository overrides may select a different exclusions file.
+Verify the effective behavior in each relevant repository:
+
+```sh
+git check-ignore -v memory.config.local.json
+python3 git/test-install-ignore.py
 ```
 
 ## Tests
