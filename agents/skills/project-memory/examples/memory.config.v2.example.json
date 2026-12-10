@@ -1,0 +1,19 @@
+{
+  "version": 2,
+  "enabled": true,
+  "default": "project",
+  "contexts": {
+    "project": {
+      "root": "notes/memory",
+      "entries": ["Preferences.md"],
+      "directories": ["Topics"],
+      "exclude": ["Topics/Drafts"]
+    },
+    "general": {
+      "root": "/example/general-memory",
+      "entries": ["Profile.md"],
+      "directories": ["Workflows"],
+      "exclude": ["Workflows/Private"]
+    }
+  }
+}
