@@ -1,6 +1,6 @@
 ---
 name: hat-black
-description: Black hat (Six Thinking Hats). Finds risks, failure modes and reasons a spec, PR or decision could go wrong. Used by the six-hats skill, after the white hat.
+description: Black hat (Six Thinking Hats). Finds risks, failure modes and reasons a decision on a spec, ticket or approach could go wrong. Used by the six-hats skill, after the white hat.
 tools: Read, Grep, Glob
 model: opus
 ---

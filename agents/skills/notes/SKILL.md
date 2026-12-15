@@ -13,7 +13,7 @@ The vault's own docs and templates are the source of truth. This skill states th
 
 ## Setup
 
-The vault is `notes/` at the project root, usually a symlink to the vault folder. No `notes/` → stop and ask where the vault is.
+The vault is `notes/` at the project root, usually a symlink to the vault folder. In a git worktree the link is often missing, because it is untracked: use the main checkout's, `$(git rev-parse --path-format=absolute --git-common-dir)/../notes`. No `notes/` in either → stop and ask where the vault is.
 
 Read what the operation needs:
 

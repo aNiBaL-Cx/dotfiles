@@ -187,7 +187,7 @@ Implementation is validated only when:
 
 The invoker says it owns status (for example `multi-task`): do not update the task source or tracker. Report only.
 
-The project keeps a task note for this task (`notes` skill): write back before you finish. Append the dated `Review` line and the `QA` line, copy each "Assumed" decision from `plan.md` to `Decisions` with its rejected alternative, and update `**Status:**`. The evidence directory is disposable; the note is the record.
+The project keeps a task note for this task (`notes` skill): write back before you finish. Append the dated `Review` line and the `QA` line, and copy each "Assumed" decision from `plan.md` to `Decisions` with its rejected alternative. Update `**Status:**` too, unless the invoker owns status. The evidence directory is disposable; the note is the record.
 
 ### Markdown
 

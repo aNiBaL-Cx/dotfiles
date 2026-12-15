@@ -66,7 +66,7 @@ Independence, same rule as the `notes` skill's review agent:
 Rules:
 
 - Introduce no fact and no risk of your own. If you need one, rerun the hat that missed it.
-- End every line of the synthesis with the hat it came from, as `(black)`. A line with no hat is yours: delete it.
+- In `Must address`, `Worth considering`, `Strongest unresolved tension` and `Open questions`, end every line with the hat it came from, as `(black)`. A line there with no hat is yours: delete it. The other sections are yours to write.
 - Drop any point that contradicts white's facts or carries no evidence.
 - Keep a green option only when it addresses a black risk or a white unknown. The rest go on one line, `Parked ideas`.
 - Apply the decision rules in order. Say which rule decided when they conflict.

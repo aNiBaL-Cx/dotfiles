@@ -1,6 +1,6 @@
 ---
 name: hat-yellow
-description: Yellow hat (Six Thinking Hats). Identifies the real benefits and value of a spec, PR or decision, and what must be preserved. Used by the six-hats skill, after the white hat.
+description: Yellow hat (Six Thinking Hats). Identifies the real benefits and value of a decision on a spec, ticket or approach, and what must be preserved. Used by the six-hats skill, after the white hat.
 tools: Read, Grep, Glob
 model: sonnet
 ---

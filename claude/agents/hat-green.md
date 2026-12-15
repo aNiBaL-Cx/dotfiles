@@ -1,6 +1,6 @@
 ---
 name: hat-green
-description: Green hat (Six Thinking Hats). Proposes alternative designs, simpler options and ways around the risks of a spec, PR or decision. Used by the six-hats skill, after the white hat.
+description: Green hat (Six Thinking Hats). Proposes alternative designs, simpler options and ways around the risks of a decision on a spec, ticket or approach. Used by the six-hats skill, after the white hat.
 tools: Read, Grep, Glob
 model: sonnet
 ---
