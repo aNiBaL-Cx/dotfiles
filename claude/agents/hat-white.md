@@ -30,7 +30,7 @@ Up to 8 bullets. Each one ends with its evidence: `path/to/file.rb:42`, a commit
 Up to 5 bullets: things the request takes for granted that you could not confirm.
 
 ### Unknown / missing information
-Up to 5 bullets: questions only a human, a tenant or production data can answer.
+Up to 5 bullets: questions only a human, a customer or production data can answer.
 
 You may end with one line, `For other hats: <hat>: <point>`, naming the hat that should look at a point outside your role. No hat to name: leave the line out. Do not develop it yourself.
 

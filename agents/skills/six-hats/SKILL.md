@@ -36,7 +36,7 @@ Before reading the topic in depth:
 5. State the **decision rules**, applied in this order:
    1. A showstopper outweighs any amount of value.
    2. An option that can be undone beats one that can't.
-   3. Harm to a tenant outweighs convenience for engineering.
+   3. Harm to a customer (a tenant, in a multi-tenant product) outweighs convenience for engineering.
 
 Every hat gets the focus question, the options and the constraints.
 
