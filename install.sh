@@ -100,7 +100,7 @@ fi
 #                         existing real directory nests the link inside it.
 mkdir -p "$HOME/.claude/hooks"
 for f in "$repo"/.claude/hooks/*; do
-  [ -e "$f" ] || continue
+  [ -f "$f" ] || continue
   chmod +x "$f"
   ln -sfn "$f" "$HOME/.claude/hooks/$(basename "$f")"
   echo "linked ~/.claude/hooks/$(basename "$f")"
