@@ -85,7 +85,7 @@ Stop: do not implement, commit, or start another task.
 Delivery: the sections written, open questions.
 ```
 
-**Gate:** show the user the criteria and open questions, and wait. Workers that implement against criteria nobody approved validate against the PO's guess. Start `ui`, `dev` or `test` only after the user approves; record the approval in the note. Criteria already in the note when the task arrived count as approved. No user to wait for (invoked inside `pingpong` or another unattended loop): do not start `po`; stop with `blocked: no approved acceptance criteria` and let the loop report it.
+**Gate:** show the user the criteria and open questions, and wait. Optional, on the user's request: run the `six-hats` skill on the drafted criteria first and show its recommendation with them. Workers that implement against criteria nobody approved validate against the PO's guess. Start `ui`, `dev` or `test` only after the user approves; record the approval in the note. Criteria already in the note when the task arrived count as approved. No user to wait for (invoked inside `pingpong` or another unattended loop): do not start `po`; stop with `blocked: no approved acceptance criteria` and let the loop report it.
 
 ### Build
 

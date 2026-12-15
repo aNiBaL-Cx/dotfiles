@@ -1,6 +1,6 @@
 # Model levels
 
-Single source for everything that differs by agent CLI kind: the model args each level gets, and the session commands. The skills that use it stay vendor-neutral. Used by `dev-team`, `multi-task` and `pingpong`. Each skill decides the level; this file turns a level into args. Rationale and costs: vault note `Resources/How-To/Tools/AI-Model-Levels.md`.
+Single source for everything that differs by agent CLI kind: the model args each level gets, and the session commands. The skills that use it stay vendor-neutral. Used by `dev-team`, `multi-task`, `pingpong` and `six-hats`. Each skill decides the level; this file turns a level into args. Rationale and costs: vault note `Resources/How-To/Tools/AI-Model-Levels.md`.
 
 ## Main pick
 

@@ -60,6 +60,8 @@ Write `plan.md` in the evidence directory (step 6), approximately 5–10 lines:
 
 A least confident decision would change the design if wrong: have one analysis subagent challenge it before you edit: a fresh subagent, never a fork, which inherits your conversation. Give it the plan and relevant code, not your reasoning. No such decision: skip the challenge.
 
+The least confident decision is product, contract or irreversible, and it has options: escalate it (Decide or escalate) and recommend the `six-hats` skill (`../six-hats/SKILL.md`) in place of the single challenge.
+
 If subagents are unavailable, record that limitation and continue.
 
 ## 3. Prove the gap
@@ -184,6 +186,8 @@ Implementation is validated only when:
 **Implementation completion and tracker workflow status are separate decisions.**
 
 The invoker says it owns status (for example `multi-task`): do not update the task source or tracker. Report only.
+
+The project keeps a task note for this task (`notes` skill): write back before you finish. Append the dated `Review` line and the `QA` line, copy each "Assumed" decision from `plan.md` to `Decisions` with its rejected alternative, and update `**Status:**`. The evidence directory is disposable; the note is the record.
 
 ### Markdown
 
