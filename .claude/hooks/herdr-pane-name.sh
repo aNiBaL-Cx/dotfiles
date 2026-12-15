@@ -151,7 +151,7 @@ if cli == "--check":
         name = f"{got}-maestro9" if got else "maestro9"
         assert len(name) <= 20 and re.fullmatch(r"[a-z][a-z0-9_-]{0,31}", name), name
     for kind, m, e, want in [
-        ("claude", "claude-fable-5-1", None, "staff"), ("claude", "claude-opus-5-5[1m]", None, "senior"),
+        ("claude", "claude-fable-5-2", None, "staff"), ("claude", "claude-opus-5-5[1m]", None, "senior"),
         ("claude", "claude-sonnet-5-5", None, "mid"), ("claude", "claude-haiku-5-5", None, "junior"),
         ("codex", "gpt-6-astra", "high", "staff"), ("codex", "gpt-6.1-sol", "medium", "senior"),
         ("codex", "gpt-6.1-sol", "low", "mid"), ("codex", "gpt-6.1-sol", "xhigh", None),

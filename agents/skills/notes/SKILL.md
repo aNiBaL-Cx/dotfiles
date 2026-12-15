@@ -13,7 +13,7 @@ The vault's own docs and templates are the source of truth. This skill states th
 
 ## Setup
 
-The vault is `notes/` at the project root, usually a symlink to the vault folder. No `notes/` → stop and ask where the vault is.
+The vault is `notes/` at the project root, usually a symlink to the vault folder. In a git worktree the link is often missing, because it is untracked: use the main checkout's, `$(git rev-parse --path-format=absolute --git-common-dir)/../notes`. No `notes/` in either → stop and ask where the vault is.
 
 Read what the operation needs:
 
@@ -59,9 +59,9 @@ Several agents and sessions touch one task. The index is where they meet: it is 
 
 ### Default sections
 
-`**Status:**` · `**Next action:**` · `**Blocked on:**` · `**Started:** … **Shipped:**` · `Sub-notes` · `Decisions` · `Interactions` · `Review` · `QA` · `PRs` · `Attempted & abandoned`.
+`**Status:**` · `**Next action:**` · `**Blocked on:**` · `**Started:** … **Shipped:**` · `**Estimate:**` · `Sub-notes` · `Decisions` · `Interactions` · `Review` · `QA` · `PRs` · `Attempted & abandoned`.
 
-- **The four bold lines are one line each.** A `**Status:**` paragraph is the failure this guards against: one ran to 1,900 characters holding PR state, two QA runs and another task's finding, and was stale on two counts because no single line could be updated. `**Status:**` names the tracker state and where the code is (uncommitted / pushed / in review); "implemented" with no PR is the drift it prevents. `**Next action:**` is one verb phrase. `**Blocked on:**` is "nothing", or what and whose.
+- **The five bold lines are one line each.** A `**Status:**` paragraph is the failure this guards against: one ran to 1,900 characters holding PR state, two QA runs and another task's finding, and was stale on two counts because no single line could be updated. `**Status:**` names the tracker state and where the code is (uncommitted / pushed / in review); "implemented" with no PR is the drift it prevents. `**Next action:**` is one verb phrase. `**Blocked on:**` is "nothing", or what and whose. `**Estimate:**` is the personal estimate, set before any code and never edited after; the vault's agent instructions define its scale. It is separate from the tracker's points.
 - **`Decisions` are one-liners:** the choice, the rejected alternative, and a link to the PR that holds the why. The PR body is the source of the reasoning, because it survives a squash merge and reviewers have no vault. Never copy its paragraphs back. No PR yet → link the investigation sub-note.
 - **`Review` and `QA` stay even when empty**, as `**not reviewed**` / `**not run**`. The absence is the signal.
 - `Sub-notes` is the folder's table of contents: one line per companion file, plus one shared unlinked line for disposable artifacts (`test_results/`).
@@ -71,7 +71,7 @@ Several agents and sessions touch one task. The index is where they meet: it is 
 
 ## Sizing: three kinds of note
 
-- **State**: read many times, rewritten, must be true now. The daily note, the index's four bold lines. Glanceable, no history, link instead of repeating.
+- **State**: read many times, rewritten, must be true now. The daily note, the index's bold lines. Glanceable, no history, link instead of repeating.
 - **Record**: append-only, read once later by someone with a question. PR body, `Decisions`, `Interactions`, investigation, meeting notes. Detail is fine. Repeat only where the reader cannot reach the other source: the PR repeats the vault (reviewers have no vault); the vault never repeats the PR.
 - **Transfer**: read once by one reader in the next 30 minutes, then dead. Not a vault note: the `handoff` skill writes it to `.handoff/<ID>.md` in the worktree. Anything still valuable once it is no longer "now" moves to the index or a sub-note.
 
@@ -104,7 +104,7 @@ When the tracker says done:
 
 1. Run the vault's close-out process first, if the vault's agent instructions name one. Nothing in the index is rewritten or trimmed at archive time; it is the record as it stands.
 2. If that process did not already do it, empty `Promote` (index and `.handoff/<ID>.md`): propose each line as a diff to its home, a reference note under resources for `semantic:`, the agent instructions, a rule file or a skill for `procedural:`. Show every diff and apply only what the user approves, never on a repo's default branch. Mark each line in the index with where it went, or `dropped`.
-3. Delete `test_results/`, `.handoff/<ID>.md` in the task's worktrees, and any legacy `<ID>-handoff*.md`, if still there.
+3. Delete `.handoff/<ID>.md` in the task's worktrees and any legacy `<ID>-handoff*.md`, if still there. Delete `test_results/` too, unless the close-out process asked the user and the answer was to keep it.
 4. Move the folder to `<archive>`, at the path the vault's README or agent instructions give (default: same path as under `<tasks>`). Move it in Obsidian so links update.
 
 ### Link in the daily note

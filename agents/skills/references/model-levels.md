@@ -1,6 +1,6 @@
 # Model levels
 
-Single source for everything that differs by agent CLI kind: the model args each level gets, and the session commands. The skills that use it stay vendor-neutral. Used by `dev-team`, `multi-task` and `pingpong`. Each skill decides the level; this file turns a level into args. Rationale and costs: vault note `Resources/How-To/Tools/AI-Model-Levels.md`.
+Single source for everything that differs by agent CLI kind: the model args each level gets, and the session commands. The skills that use it stay vendor-neutral. Used by `dev-team`, `multi-task`, `pingpong` and `six-hats`. Each skill decides the level; this file turns a level into args. Rationale and costs: vault note `Resources/How-To/Tools/AI-Model-Levels.md`.
 
 ## Main pick
 
@@ -8,10 +8,10 @@ Args after `--`, per level and kind:
 
 | Level  | claude                      | codex                                             | grok                          |
 | ------ | --------------------------- | ------------------------------------------------- | ----------------------------- |
-| staff  | `--model claude-fable-5-1`  | `-m gpt-6-astra`                                  | `-m grok-4.7 --effort high`   |
-| senior | `--model claude-opus-5-5`   | `-m gpt-6.1-sol -c model_reasoning_effort=medium` | `-m grok-4.6 --effort xhigh`  |
-| mid    | `--model claude-sonnet-5-5` | `-m gpt-6.1-sol -c model_reasoning_effort=low`    | `-m grok-4.6 --effort medium` |
-| junior | `--model claude-haiku-5-5`  | `-m gpt-6-luna`                                   | `-m grok-4.5 --effort low`    |
+| staff  | `--model fable`             | `-m gpt-6-astra`                                  | `-m grok-4.7 --effort high`   |
+| senior | `--model opus`              | `-m gpt-6.1-sol -c model_reasoning_effort=medium` | `-m grok-4.6 --effort xhigh`  |
+| mid    | `--model sonnet`            | `-m gpt-6.1-sol -c model_reasoning_effort=low`    | `-m grok-4.6 --effort medium` |
+| junior | `--model haiku`             | `-m gpt-6-luna`                                   | `-m grok-4.5 --effort low`    |
 
 ## Agent names
 
@@ -24,7 +24,7 @@ Every agent a skill starts is named `<ticket>-<colour>`, the colour of the level
 
 ## Rules
 
-- Pass every arg in the row: full Claude IDs, because aliases drift on new releases; explicit grok effort, because grok defaults to `high`.
+- Pass every arg in the row: the Claude alias, so a level follows the newest model of its family; explicit grok effort, because grok defaults to `high`.
 - `gpt-6-astra` is staff only, never a fallback.
 - Staff starts only when the calling skill's profile allows it or the user names it.
 - Fable on agent tooling or security-sensitive code refuses or stalls: restart that agent on senior.
@@ -35,9 +35,9 @@ Every agent a skill starts is named `<ticket>-<colour>`, the colour of the level
 
 | Level  | claude                      | codex                                           | grok                          |
 | ------ | --------------------------- | ----------------------------------------------- | ----------------------------- |
-| staff  | `--model claude-opus-5-5`   | `-m gpt-6.1-sol -c model_reasoning_effort=high` | `-m grok-4.6 --effort xhigh`  |
-| senior | `--model claude-sonnet-5-5` | `-m gpt-6-sol -c model_reasoning_effort=medium` | `-m grok-4.7 --effort medium` |
-| mid    | `--model claude-haiku-5-5`  | `-m gpt-5.6-terra`                              | `-m grok-4.5 --effort medium` |
+| staff  | `--model opus`              | `-m gpt-6.1-sol -c model_reasoning_effort=high` | `-m grok-4.6 --effort xhigh`  |
+| senior | `--model sonnet`            | `-m gpt-6-sol -c model_reasoning_effort=medium` | `-m grok-4.7 --effort medium` |
+| mid    | `--model haiku`             | `-m gpt-5.6-terra`                              | `-m grok-4.5 --effort medium` |
 | junior | none                        | `-m gpt-5.6-luna`                               | none                          |
 
 Alternative also rejected: list current ids (`~/.codex/models_cache.json`, `~/.grok/models_cache.json`), take the same level, tell the user. Other kinds: read `<kind> --help` and ask once for the levels.
@@ -57,7 +57,7 @@ Other kinds: find both in `<kind> --help` before relying on them; none exists, s
 
 To run a partner at your level, find your level from your model in the main-pick table:
 
-- **claude:** the model id in your system prompt.
+- **claude:** the family name in the model id in your system prompt (`claude-opus-5-5` is `opus`).
 - **codex:** `gpt-6-astra` staff, `gpt-6-luna` junior, `gpt-6.1-sol` senior unless the user said mid (the effort is not visible from inside).
 - **grok:** `grok-4.7` staff, `grok-4.6` senior unless the user said mid, `grok-4.5` junior.
 

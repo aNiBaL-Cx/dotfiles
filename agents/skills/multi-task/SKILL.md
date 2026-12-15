@@ -84,7 +84,7 @@ Delivery, last message: done, or blocked with the reason.
 
 A live PO counts toward `--parallel`, and the coordinator waits on it in the same round-robin as workers. Its delivery skips the Loop steps (no sha, no operational checks) and changes nothing but the `Drafted criteria` list. The task stays `pending criteria`, and so do its dependents: they wait on it as on any unfinished dependency. Tasks that arrived with criteria start as usual; shaping never holds them.
 
-**Gate, never skipped:** criteria nobody approved make every later validation check the PO's guess. The user edits the draft as needed, changes its first line to `Status: approved`, and prompts `continue the multi-task loop`. On continue, every task whose draft says approved becomes `pending`; redo its `conflicts with` edges from the draft's expected files before starting anything. Its worker prompt carries the approved criteria file as the acceptance criteria.
+**Gate, never skipped:** criteria nobody approved make every later validation check the PO's guess. Optional, on the user's request: run the `six-hats` skill on a draft before approval and report its recommendation with the draft. The user edits the draft as needed, changes its first line to `Status: approved`, and prompts `continue the multi-task loop`. On continue, every task whose draft says approved becomes `pending`; redo its `conflicts with` edges from the draft's expected files before starting anything. Its worker prompt carries the approved criteria file as the acceptance criteria.
 
 ## 2. Worktrees
 

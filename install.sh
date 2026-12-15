@@ -100,7 +100,7 @@ fi
 #                         existing real directory nests the link inside it.
 mkdir -p "$HOME/.claude/hooks"
 for f in "$repo"/.claude/hooks/*; do
-  [ -e "$f" ] || continue
+  [ -f "$f" ] || continue
   chmod +x "$f"
   ln -sfn "$f" "$HOME/.claude/hooks/$(basename "$f")"
   echo "linked ~/.claude/hooks/$(basename "$f")"
@@ -109,6 +109,14 @@ chmod +x "$repo/.claude/statusline-command.sh"
 ln -sfn "$repo/.claude/statusline-command.sh" "$HOME/.claude/statusline-command.sh"
 ln -sfn "$repo/.claude/CLAUDE.md" "$HOME/.claude/CLAUDE.md"
 echo "linked ~/.claude/statusline-command.sh ~/.claude/CLAUDE.md"
+# Subagents (coordinator, six-hats hats). Per-file, so machine-local agents can
+# sit alongside these.
+mkdir -p "$HOME/.claude/agents"
+for f in "$repo"/claude/agents/*.md; do
+  [ -f "$f" ] || continue
+  ln -sfn "$f" "$HOME/.claude/agents/$(basename "$f")"
+  echo "linked ~/.claude/agents/$(basename "$f")"
+done
 # Global agent instructions: agents/AGENTS.md is the one copy. Claude Code's
 # CLAUDE.md imports it from ~/.agents/AGENTS.md; each ~/.codex* home reads its
 # own AGENTS.md. An existing real file is skipped, not overwritten.
