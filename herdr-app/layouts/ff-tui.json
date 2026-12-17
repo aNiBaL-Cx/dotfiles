@@ -177,6 +177,19 @@
               "min": 280,
               "max": 900,
               "hidden": true
+            },
+            {
+              "id": "mission",
+              "type": "block",
+              "content": {
+                "mod": "cx-mission"
+              },
+              "size": {
+                "px": 420
+              },
+              "min": 280,
+              "max": 900,
+              "hidden": true
             }
           ],
           "padding": 6,

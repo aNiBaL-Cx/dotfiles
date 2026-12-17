@@ -142,7 +142,7 @@ export default class Tabs extends View {
         else { run("layout.select", { stack: "panel-body", child: id }); run("layout.show", { id: "panel" }); }
       });
     };
-    const timeline = find(root, "timeline"), notes = find(root, "notes");
+    const timeline = find(root, "timeline"), notes = find(root, "notes"), mission = find(root, "mission");
     return h_flex().size_full().min_w(0).px(10).pl(lightsPadding).gap(3).items_center().bg(t.chrome).border_b(1).border_color(t.border)
       .on_mouse_up("left", () => { this.pressed = null; })
       .on_scroll_wheel(e => this.wheel(e))
@@ -152,6 +152,7 @@ export default class Tabs extends View {
       .child(button("tab-new", "+", () => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 })))
       .when(Boolean(timeline), el => el.child(chip("timeline", "Timeline", "mods/over9k-prompts/timeline.svg", !timeline.hidden, () => run("layout.toggle", { id: "timeline" }))))
       .when(Boolean(notes), el => el.child(chip("notes", "Notes", "mods/workspace-chrome/file-text.svg", !notes.hidden, () => run("layout.toggle", { id: "notes" }))))
+      .when(Boolean(mission), el => el.child(chip("mission", "Mission", "mods/workspace-chrome/pin.svg", !mission.hidden, () => run("layout.toggle", { id: "mission" }))))
       .when(enabled.includes("files"), el => el.child(panelButton("files", "Files", "mods/files/file.svg")))
       .when(enabled.includes("changes"), el => el.child(panelButton("changes", "Changes", "mods/changes/changes.svg")))
       .when(w?.buttons, el => el.child(button("minimize", w.platform === "windows" ? svg("mods/ff-tabs/win-min.svg").size(16) : "−", () => run("window.minimize")))
