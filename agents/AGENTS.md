@@ -66,3 +66,7 @@ Never add `Co-Authored-By: Claude …`, "Generated with Claude Code" or any othe
 
 **Anti-overengineering rule**
 Prefer the minimal solution that solves the current task. Don't introduce abstractions for anticipated future needs.
+
+## Shared workflow discovery
+
+For project coordination, use `coordinate-project`. Check the available skills, the project's local copy and its configured shared source. In this repository the [workflow index](skills/INDEX.md) sits alongside the skill directories. When using these instructions from a linked location, resolve that path from the original directory. For a remote source, read the index and the selected skill at the same revision. Apply the project's specific constraints and respect existing approvals.
