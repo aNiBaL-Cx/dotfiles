@@ -3,12 +3,12 @@
 # Prints a compact status string for Claude Code's footer, and under tmux also
 # writes it to a per-pane temp file for the tmux status bar, sidebar and agent
 # TUI. Always printed, so an unfocused Claude pane still shows its own line.
-# The footer gets the bar colored by context use; the tmux file stays plain.
+# The footer gets the bar colored by how close auto-compact is; the tmux file stays plain.
 input=$(cat)
 
 # One jq call. Fields are joined with the unit separator (\x1f): a tab would
 # collapse empty fields under `read`.
-IFS=$'\x1f' read -r model ctx tokens usage_5h usage_7d agent < <(echo "$input" | jq -r '
+IFS=$'\x1f' read -r model ctx compact_pct tokens usage_5h usage_7d agent < <(echo "$input" | jq -r '
   def short: if . >= 1000000 then ((. / 100000 | round) / 10 | tostring | sub("\\.0$"; "")) + "M"
              elif . >= 1000 then (. / 1000 | round | tostring) + "k"
              else (round | tostring) end;
@@ -18,13 +18,17 @@ IFS=$'\x1f' read -r model ctx tokens usage_5h usage_7d agent < <(echo "$input" |
              else " ~\(($s + 3599) / 3600 | floor)h" end end;
   def limit($label): if .used_percentage then "\($label):\(.used_percentage | floor)%\(.resets_at | eta)" else "" end;
   .context_window as $c
-  | ($c.used_percentage // 0 | floor) as $pct
+  # since v2.1.336 used_percentage is relative to the auto-compact window, not
+  # context_window_size: use it for the color only
+  | ($c.used_percentage // 0 | floor) as $compact_pct
   | ($c.context_window_size // 0) as $size
   # current_usage is null before the first call and right after /compact
   | ($c.current_usage | if . then .input_tokens + .cache_creation_input_tokens + .cache_read_input_tokens else null end
-     // ($pct * $size / 100)) as $used
+     // $c.total_input_tokens // 0) as $used
+  | (if $size > 0 then $used * 100 / $size | round else $compact_pct end) as $pct
   | [ (.model.display_name // "" | sub(" \\(.*"; "")),
       ($pct | tostring),
+      ($compact_pct | tostring),
       (if $size > 0 then "\($used | short)/\($size | short) \($pct)%" else "\($pct)%" end),
       (.rate_limits.five_hour // {} | limit("5h")),
       (.rate_limits.seven_day // {} | limit("7d")),
@@ -37,9 +41,9 @@ filled=$(( ctx * bar_len / 100 ))
 empty=$(( bar_len - filled ))
 bar="$(printf '%*s' "$filled" '' | tr ' ' '█')$(printf '%*s' "$empty" '' | tr ' ' '░')"
 
-# green < 50%, yellow < 80%, red from 80%: time to /compact
-if [ "$ctx" -ge 80 ]; then color='\033[31m'
-elif [ "$ctx" -ge 50 ]; then color='\033[33m'
+# Share of the auto-compact window: green < 50%, yellow < 80%, red from 80%: time to /compact
+if [ "$compact_pct" -ge 80 ]; then color='\033[31m'
+elif [ "$compact_pct" -ge 50 ]; then color='\033[33m'
 else color='\033[32m'; fi
 reset='\033[0m'
 
